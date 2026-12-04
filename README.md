@@ -8,14 +8,15 @@
 
 ## Status
 
-Phase 1 of [TODO.md](TODO.md): the project, its settings and the boot PROM. The machine doesn't run
-yet: the SPARC CPU is next. [docs/plan.md](docs/plan.md) has the plan, [docs/hardware.md](docs/hardware.md)
-the hardware.
+The boot PROM 2.9 runs to its `ok` prompt on the serial port ttya (the log and the console's `Y`;
+`T` types). No floppy, disks, framebuffer or keyboard yet. The machine itself is
+[esp32sun](../esp32sun)'s (the M5Stack Tab5's project, built here too): its
+[TODO.md](../esp32sun/TODO.md) has the roadmap.
 
 ## Building
 
-The [sdlemu](https://github.com/rlucencic/sdlemu) and [esp32emu](https://github.com/rlucencic/esp32emu)
-repositories cloned beside this one, SDL 3 (3.2 or later), libpng, CMake and Ninja:
+The [sdlemu](https://github.com/rlucencic/sdlemu), [esp32emu](https://github.com/rlucencic/esp32emu)
+and esp32sun repositories cloned beside this one, SDL 3 (3.2 or later), libpng, CMake and Ninja:
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build

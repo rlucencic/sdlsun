@@ -2,22 +2,16 @@
 
 A sun4c workstation emulator (the SPARCstation 1, Sun 4/60, first) on the
 shared desktop runtime `../sdlemu` (its CLAUDE.md: the runtime, the Pi, the
-console, the matrix). The plan: `docs/plan.md`; the hardware with sources:
-`docs/hardware.md`; **what's next: `TODO.md`**, its first open item.
+console, the matrix). **The machine and its CPU are esp32sun's**
+(`../esp32sun/components/sun4c` and `sparc`, platform independent): the
+user's order (2026-12-04) puts the Tab5 first, so the cores, their tests,
+the host runner, the plan, the hardware reference and the roadmap live in
+`../esp32sun` (its CLAUDE.md and TODO.md); this repo is the SDL glue
+(`src/main.c`, `src/settings.c`) and its own `TODO.md`.
 
-No ESP32 sibling yet: the machine (`components/sun4c`) and its CPU
-(`components/sparc`) are this repo's for now, platform independent, laid
-out as the siblings' cores are (a host harness each). **The user's
-direction (2026-12-04): try it on the Tab5 first, then the SDL version;
-faster and later CPUs (SS1+, SS2, sun4m) later.** The cores then move to
-an esp32 sibling, as in every other family (`docs/plan.md`). Portable C, CMake, the runtime's conventions (`src/main.c` as the
-other projects' glue, settings through `emu/nvs.h`, section `sun`; the
-data folder `~/sdlemu/sun`, its `roms/` the boot PROM).
-
-Written from documentation: Sun's manuals and the chips' data sheets
-(bitsavers), the SPARC architecture manuals, BSD-licensed kernels (NetBSD,
-OpenBSD) as documentation. MAME, TME and QEMU only to compare behaviour,
-never copied (as the esp32 projects do with GPL emulators).
+Portable C, CMake, the runtime's conventions (settings through
+`emu/nvs.h`, section `sun`; the data folder `~/sdlemu/sun`, its `roms/` the
+boot PROM).
 
 ## Build and run
 
@@ -33,7 +27,7 @@ its own (`-p`): `i`, `status`, `window x.png`. The Pi: `../sdlemu/tools/pi.sh
 sdlsun build` (sdlemu's build matrix, `ci_build.sh`, doesn't list sdlsun
 yet).
 
-The CPU's tests: `make -C components/sparc/test test PYTHON=<python>`
+The cores' tests are esp32sun's: `make -C ../esp32sun/components/sparc/test test PYTHON=<python>`
 (LLVM 18's `llvm-mc`/`llvm-objcopy` for the assembled programs and the
 disassembler's round trip; `diff.py` wants Unicorn 2 in that Python,
 `pip install unicorn` in a venv: its SPARC is QEMU's, a test oracle only,
@@ -41,18 +35,18 @@ nothing of it in the emulator). Unicorn's API sets and reads Y as a no-op
 and shows only PSR's icc: `diff.py` goes through `wr`/`rd` instructions
 and leaves windows and traps to `programs.py`.
 
-The machine's tests: `make -C components/sun4c/test test` (test PROMs of
+The machine's tests: `make -C ../esp32sun/components/sun4c/test test` (test PROMs of
 our own in `t_*.S`, assembled by clang's preprocessor and llvm-mc at
 address 0, no linker: labels by branches, absolute addresses as numbers;
 `prom.h` has the conventions). The real PROM on the host:
-`make -C components/sun4c/host`, then `build/sun_host <PROM> [ms]` with
+`make -C ../esp32sun/components/sun4c/host`, then `build/sun_host <PROM> [ms]` with
 `SUN_TRACE=<n>`, `SUN_TRACE_AT=<k>`, `SUN_RING=<n>`, `SUN_STOP=<pc>`,
 `SUN_STOP_ERROR`, `SUN_RAM_MB` (`host_main.c`). The PROM 2.9 runs linked
 at 0xFFE80000 (boot state's fetches find it at any address); ttya's output
 goes to the host runner's stdout, `SUN_TYPE='4500:n;9000:.version\r'`
 types (the PROM's command mode takes ~4.5 s to come up after `n`).
 
-The app: the console's `T <text>` types into ttya (`\n` Return), `tty`
+The app: the console's `T <text>` types into ttya (`\n` Return), `Y`
 shows what ttya printed (8 KB), each line also in the log as `ttya`. The
 NVRAM is `~/sdlemu/sun/ss1-nvram.bin` (made with an ID PROM when missing:
 08:00:20 and three random bytes, a random serial), saved each second

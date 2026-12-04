@@ -172,7 +172,7 @@ static int64_t host_time(void *ctx)
 }
 
 /* ---- ttya: its output a line at a time to the log and kept for the
- * console's `tty`; typing (the console's T) into its receiver ---- */
+ * console's `Y`; typing (the console's T) into its receiver ---- */
 
 static char s_tty_line[256];
 static int s_tty_len;
@@ -231,7 +231,7 @@ static bool typing(void)
 }
 
 /*   T <text>   typed into ttya (\n Return)
- *   tty        what ttya printed last (up to 8 KB)
+ *   Y          what ttya printed last (up to 8 KB)
  */
 static bool console_command(const char *line)
 {
@@ -254,7 +254,7 @@ static bool console_command(const char *line)
         type_text(text);
         return true;
     }
-    if (!strcmp(line, "tty")) {
+    if (!strcmp(line, "Y")) {
         unsigned n = s_tty_pos < sizeof(s_tty_ring) ? s_tty_pos : (unsigned)sizeof(s_tty_ring);
         for (unsigned i = s_tty_pos - n; i != s_tty_pos; i++) {
             emu_console_printf("%c", s_tty_ring[i % sizeof(s_tty_ring)]);
@@ -298,13 +298,16 @@ static bool start(void)
         return false;
     }
     nvram_load();
-    sun4c_config_t cfg = { .model = settings.model, .ram = s_ram, .prom = s_prom, .log = machine_log,
+    sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .log = machine_log,
                            .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time };
     if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
         emu_set_message("No such memory on this model.");
         return false;
     }
     memset(s_ram, 0, SUN4C_RAM_BYTES);
+    for (int i = 0; i < 4; i++) {
+        cfg.set_ram[i] = s_ram + ((size_t)i << 24);
+    }
     sun4c_init(s_mach, &cfg);
     s_frame_rem = 0;
     s_running = true;
