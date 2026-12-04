@@ -28,7 +28,16 @@ On the Linux PC SDL 3 is in `~/.local/sdl3` (`LD_LIBRARY_PATH` to its
 `lib` to run). Headless: `SDL_VIDEO_DRIVER=offscreen`, a scratch data
 folder (`-d`) and settings (`XDG_CONFIG_HOME`), the console on a port of
 its own (`-p`): `i`, `status`, `window x.png`. The Pi: `../sdlemu/tools/pi.sh
-sdlsun build` once it's in the runtime's lists.
+sdlsun build` (sdlemu's build matrix, `ci_build.sh`, doesn't list sdlsun
+yet).
+
+The CPU's tests: `make -C components/sparc/test test PYTHON=<python>`
+(LLVM 18's `llvm-mc`/`llvm-objcopy` for the assembled programs and the
+disassembler's round trip; `diff.py` wants Unicorn 2 in that Python,
+`pip install unicorn` in a venv: its SPARC is QEMU's, a test oracle only,
+nothing of it in the emulator). Unicorn's API sets and reads Y as a no-op
+and shows only PSR's icc: `diff.py` goes through `wr`/`rd` instructions
+and leaves windows and traps to `programs.py`.
 
 ## Firmware and software (not in git)
 

@@ -10,10 +10,15 @@ static const char *TAG = "settings";
 
 settings_t settings;
 
-/* The SPARCstation 1's memory: SIMMs in banks (docs/hardware.md) */
+/* The SPARCstation 1's memory: up to four sets of 4 SIMMs, each 4 MB (1 MB
+ * SIMMs) or 16 MB (4 MB SIMMs): 4 to 64 MB (docs/hardware.md). As shipped
+ * and as commonly filled: two or four sets of 1 MB SIMMs, two or four of 4 MB
+ */
 static const memory_t s_mem_ss1[] = {
     { 8, "8 MB" },
     { 16, "16 MB" },
+    { 32, "32 MB" },
+    { 64, "64 MB" },
 };
 
 const memory_t *settings_memories(int model, int *count)

@@ -18,13 +18,16 @@ endif()
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../sdlemu" sdlemu)
 
 file(GLOB SUN4C_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/components/sun4c/*.c")
+file(GLOB SPARC_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/components/sparc/*.c")
 add_executable(sdlsun
     src/main.c
     src/settings.c
-    ${SUN4C_SOURCES})
+    ${SUN4C_SOURCES}
+    ${SPARC_SOURCES})
 target_include_directories(sdlsun PRIVATE
     src
-    "${CMAKE_CURRENT_LIST_DIR}/components/sun4c/include")
+    "${CMAKE_CURRENT_LIST_DIR}/components/sun4c/include"
+    "${CMAKE_CURRENT_LIST_DIR}/components/sparc/include")
 target_link_libraries(sdlsun PRIVATE sdlemu)
 target_compile_options(sdlsun PRIVATE -Wall -Wextra -Wno-unused-parameter)
 

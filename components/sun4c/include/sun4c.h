@@ -6,8 +6,8 @@
  * memory and the boot PROM's image (sun4c_config_t); the CPU is
  * components/sparc's, the devices this component's.
  *
- * Under way (TODO.md): phase 1, the project and the boot PROM. Nothing
- * here runs code yet.
+ * Under way (TODO.md): the models and their boot PROMs so far; the memory
+ * map, the MMU and the devices are phase 3 on.
  */
 #include <stdbool.h>
 #include <stddef.h>

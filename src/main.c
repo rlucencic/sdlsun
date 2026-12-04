@@ -8,8 +8,9 @@
  * runtime, as the other sdl* projects' main.c files do theirs: memory,
  * settings, the boot PROM, status.
  *
- * Phase 1 of TODO.md: the project, its settings and the boot PROM. The
- * machine doesn't run yet: start() says so.
+ * Phases 1-2 of TODO.md: the project, its settings, the boot PROM and the
+ * CPU (components/sparc, tested on its own). The machine around the CPU is
+ * phase 3: until then start() says so.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -27,7 +28,7 @@ static const char *TAG = "main";
 
 /* ---- Memory: the most a model takes, reserved once ---- */
 
-#define RESERVE_MB  16
+#define RESERVE_MB  64
 
 static uint8_t *s_ram;
 static uint8_t s_prom[512 * 1024];
@@ -125,7 +126,8 @@ static bool start(void)
         emu_set_message(msg);
         return false;
     }
-    snprintf(msg, sizeof(msg), "%s, boot PROM %s (%s). The SPARC CPU isn't emulated yet: phase 2 of TODO.md.",
+    snprintf(msg, sizeof(msg), "%s, boot PROM %s (%s). The machine around the CPU isn't emulated yet: phase 3 "
+             "of TODO.md.",
              m->name, s_prom_known ? s_prom_known->version : "not a known dump", s_prom_file);
     emu_set_message(msg);
     return false;
@@ -261,8 +263,8 @@ static void status(emu_json_t *j, int section)
     }
     const sun4c_model_info_t *m = sun4c_model_info(settings.model);
     char text[320];
-    snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB <span class=\"dim\">(not emulated yet: the "
-             "project's phase 1)</span>", m->name, m->sun_name, m->cpu, (unsigned)settings.ram_mb);
+    snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB <span class=\"dim\">(not running yet: the "
+             "project's phase 3 is the machine)</span>", m->name, m->sun_name, m->cpu, (unsigned)settings.ram_mb);
     emu_json_row(j, "System", text);
     if (s_prom_size) {
         snprintf(text, sizeof(text), "%s, %u KB: %s", s_prom_file, (unsigned)(s_prom_size >> 10),
