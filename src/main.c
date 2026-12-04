@@ -8,9 +8,10 @@
  * runtime, as the other sdl* projects' main.c files do theirs: memory,
  * settings, the boot PROM, status.
  *
- * Phases 1-2 of TODO.md: the project, its settings, the boot PROM and the
- * CPU (components/sparc, tested on its own). The machine around the CPU is
- * phase 3: until then start() says so.
+ * Phase 3 of TODO.md: the machine runs its boot PROM (memory, the MMU,
+ * the counters, the interrupts); the serial ports, the clock and NVRAM,
+ * the disks and the framebuffer come with phases 4-6 (until then the PROM
+ * meets absent devices: the log says which).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -31,6 +32,9 @@ static const char *TAG = "main";
 #define RESERVE_MB  64
 
 static uint8_t *s_ram;
+static sun4c_t *s_mach;
+static bool s_running;
+static uint32_t s_frame_rem;
 static uint8_t s_prom[512 * 1024];
 static size_t s_prom_size;
 static char s_prom_file[256];
@@ -43,6 +47,7 @@ static void reserve_memory(void)
     if (posix_memalign(&p, 4096, (size_t)RESERVE_MB << 20) == 0) {
         s_ram = p;
     }
+    s_mach = calloc(1, sizeof(*s_mach));
     EMU_LOGI(TAG, "RAM %u MB %s", (unsigned)RESERVE_MB, s_ram ? "ok" : "MISSING");
 }
 
@@ -112,11 +117,17 @@ static bool load_prom(sun4c_model_t model)
 
 /* ---- The machine ---- */
 
+static void machine_log(void *ctx, const char *text)
+{
+    (void)ctx;
+    EMU_LOGI("sun4c", "%s", text);
+}
+
 static bool start(void)
 {
     const sun4c_model_info_t *m = sun4c_model_info(settings.model);
     static char msg[512];
-    if (!s_ram) {
+    if (!s_ram || !s_mach) {
         emu_set_message("Not enough memory for the workstation.");
         return false;
     }
@@ -126,19 +137,37 @@ static bool start(void)
         emu_set_message(msg);
         return false;
     }
-    snprintf(msg, sizeof(msg), "%s, boot PROM %s (%s). The machine around the CPU isn't emulated yet: phase 3 "
-             "of TODO.md.",
-             m->name, s_prom_known ? s_prom_known->version : "not a known dump", s_prom_file);
-    emu_set_message(msg);
-    return false;
+    sun4c_config_t cfg = { .model = settings.model, .ram = s_ram, .prom = s_prom, .log = machine_log };
+    if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
+        emu_set_message("No such memory on this model.");
+        return false;
+    }
+    memset(s_ram, 0, SUN4C_RAM_BYTES);
+    sun4c_init(s_mach, &cfg);
+    s_frame_rem = 0;
+    s_running = true;
+    EMU_LOGI(TAG, "%s, %u MB, boot PROM %s", m->name, (unsigned)settings.ram_mb,
+             s_prom_known ? s_prom_known->version : "not a known dump");
+    return true;
 }
 
 static void reset(void)
 {
+    if (s_running) {
+        sun4c_reset(s_mach, SUN4C_RESET_SOFTWARE);
+    }
 }
 
+/* A frame of the 66 Hz screen: the CPU's clocks in it */
 static void run_frame(void)
 {
+    if (!s_running) {
+        return;
+    }
+    uint32_t hz = s_mach->info->cpu_hz;
+    uint64_t clocks = (hz + s_frame_rem) / 66;
+    s_frame_rem = (hz + s_frame_rem) % 66;
+    sun4c_run(s_mach, s_mach->cpu.clk + clocks);
 }
 
 static bool halted(void)
@@ -263,9 +292,16 @@ static void status(emu_json_t *j, int section)
     }
     const sun4c_model_info_t *m = sun4c_model_info(settings.model);
     char text[320];
-    snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB <span class=\"dim\">(not running yet: the "
-             "project's phase 3 is the machine)</span>", m->name, m->sun_name, m->cpu, (unsigned)settings.ram_mb);
+    snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB <span class=\"dim\">(no serial ports, disks or "
+             "framebuffer yet: TODO.md)</span>", m->name, m->sun_name, m->cpu, (unsigned)settings.ram_mb);
     emu_json_row(j, "System", text);
+    if (s_running) {
+        const sparc_t *c = &s_mach->cpu;
+        snprintf(text, sizeof(text), "PC %08X, PSR %08X, %s; %llu instructions, %llu resets",
+                 (unsigned)c->pc, (unsigned)sparc_get_psr(c), (s_mach->sysen & 0x80) ? "MMU on" : "boot state",
+                 (unsigned long long)c->insns, (unsigned long long)s_mach->resets);
+        emu_json_row(j, "CPU", text);
+    }
     if (s_prom_size) {
         snprintf(text, sizeof(text), "%s, %u KB: %s", s_prom_file, (unsigned)(s_prom_size >> 10),
                  s_prom_known ? s_prom_known->version : "a dump not in the table");
@@ -277,8 +313,9 @@ static void status(emu_json_t *j, int section)
 
 static void console_info(char *buf, size_t len)
 {
-    snprintf(buf, len, "%s, %u MB, boot PROM %s", sun4c_model_info(settings.model)->name,
-             (unsigned)settings.ram_mb, s_prom_size ? (s_prom_known ? s_prom_known->version : "unknown") : "none");
+    snprintf(buf, len, "%s, %u MB, boot PROM %s, PC %08X", sun4c_model_info(settings.model)->name,
+             (unsigned)settings.ram_mb, s_prom_size ? (s_prom_known ? s_prom_known->version : "unknown") : "none",
+             s_running ? (unsigned)s_mach->cpu.pc : 0);
 }
 
 static const emu_machine_t machine = {

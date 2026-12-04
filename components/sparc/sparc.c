@@ -664,7 +664,8 @@ void sparc_step(sparc_t *s)
 uint64_t sparc_run(sparc_t *s, uint64_t until)
 {
     uint64_t before = s->insns;
-    while (s->clk < until && !s->error_mode) {
+    s->until = until;
+    while (s->clk < s->until && !s->error_mode) {
         sparc_step(s);
     }
     return s->insns - before;

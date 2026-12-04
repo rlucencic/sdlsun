@@ -37,13 +37,30 @@ The hardware: [docs/hardware.md](docs/hardware.md). In order:
    EF can't be set) until the PROM or SunOS needs one; IFLUSH is a NOP
    (whether the SS1 wires it to a trap: open, docs/hardware.md).
 
-3. **Basic machine**: memory, the boot state, the sun4c MMU, interrupts,
-   counters, the PROM's mapping; the PROM's first instructions traced
-   (a trace hook and the disassembler on the console).
+3. **Basic machine** (`components/sun4c`). Done 2026-12-04: the memory
+   (four SIMM sets' 16 MB windows, 4 MB sets mirrored, empty sets losing
+   writes and reading all ones, PA26/PA27 timing out), the boot state
+   (supervisor instruction fetches and ASI 9 loads from the EPROM by
+   VA16:0), the MMU (`sun4c_mmu.h`: contexts, segment and page maps,
+   protection, the hole, referenced and modified bits), control space (the
+   context register's two copies, the system enable register, the bus
+   error registers, the cache's tag and data RAMs as storage: no cache
+   emulated), the EPROM at 0xF6000000 by VA16:0, the counters (levels 10
+   and 14), the interrupt register (enables, software levels 1/4/6, level
+   15), the memory error register (no parity yet), power-on, watchdog and
+   software resets. Every other device answers as absent (a timeout, its
+   first access logged). `components/sun4c/test`: five test PROMs of our
+   own, 87 checks, each part shown to catch a planted bug (mirrors, boot
+   state's ASI 9, the EPROM's VA16, referenced bits, enable-all, the
+   counters' period, SE_WATCHDOG, the software reset). `host/sun_host`
+   traces the real PROM: after a warm-start check in RAM page 0 it writes
+   ttya's SCC through ASI 2 0xF0000004; absent, that times out and the
+   PROM loops through watchdog resets (the app: 9% of a PC core at 20 MHz).
 
-4. **Firmware**: the PROM to `ok` on the serial console (ttya): the SCC,
-   NVRAM and clock with the ID PROM, auxiliary I/O, the memory error
-   register, the cache tags; the console's `T` typing to ttya.
+4. **Firmware**: the PROM to `ok` on the serial console (ttya): the SCC
+   first (the PROM's first device), then NVRAM and clock with the ID PROM,
+   auxiliary I/O, parity if the PROM tests it, whatever else its
+   self-test touches; the console's `T` typing to ttya.
 
 5. **Storage and SunOS**: DMA, the 53C90, SCSI disks and a CD-ROM, `boot`,
    SunOS 4.1.4's installation from its CD image (4.0.3C's floppies need the

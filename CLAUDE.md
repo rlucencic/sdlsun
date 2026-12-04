@@ -39,6 +39,15 @@ nothing of it in the emulator). Unicorn's API sets and reads Y as a no-op
 and shows only PSR's icc: `diff.py` goes through `wr`/`rd` instructions
 and leaves windows and traps to `programs.py`.
 
+The machine's tests: `make -C components/sun4c/test test` (test PROMs of
+our own in `t_*.S`, assembled by clang's preprocessor and llvm-mc at
+address 0, no linker: labels by branches, absolute addresses as numbers;
+`prom.h` has the conventions). The real PROM on the host:
+`make -C components/sun4c/host`, then `build/sun_host <PROM> [ms]` with
+`SUN_TRACE=<n>`, `SUN_TRACE_AT=<k>`, `SUN_RING=<n>`, `SUN_STOP=<pc>`,
+`SUN_STOP_ERROR`, `SUN_RAM_MB` (`host_main.c`). The PROM 2.9 runs linked
+at 0xFFE80000 (boot state's fetches find it at any address).
+
 ## Firmware and software (not in git)
 
 - Boot PROM 2.9: archive.org's `sunshack_bootroms`, `ss1_v2.9.tar.gz`

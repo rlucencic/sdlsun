@@ -77,6 +77,7 @@ typedef struct sparc {
     uint32_t *rp[32];
     uint32_t pc, npc;
     uint64_t clk;                       /* the CPU's clocks since the reset */
+    uint64_t until;                     /* sparc_run()'s end (sparc_end_run() makes it now) */
 
     /* PSR, field by field */
     uint8_t icc;                        /* N Z V C as bits 3-0 */
@@ -103,8 +104,14 @@ typedef struct sparc {
 void sparc_init(sparc_t *s, const sparc_model_t *model, const sparc_bus_t *bus);
 /* The reset trap: supervisor, traps disabled, PC 0 */
 void sparc_reset(sparc_t *s);
-/* Runs until clk reaches `until` (or error mode); returns the instructions run */
+/* Runs until clk reaches `until` (or error mode, or sparc_end_run()); returns
+ * the instructions run
+ */
 uint64_t sparc_run(sparc_t *s, uint64_t until);
+/* From a bus callback: sparc_run() returns after the instruction under way
+ * (a device whose next event came sooner)
+ */
+static inline void sparc_end_run(sparc_t *s) { s->until = 0; }
 /* One instruction (or the trap it, or an interrupt, makes) */
 void sparc_step(sparc_t *s);
 void sparc_set_irl(sparc_t *s, int level);
