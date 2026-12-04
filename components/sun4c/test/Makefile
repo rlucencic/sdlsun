@@ -10,7 +10,11 @@ SRCS    := machine_test.c $(wildcard $(SUN4C)/*.c) $(SPARC)/sparc.c
 HDRS    := $(wildcard $(SUN4C)/include/*.h) $(SPARC)/include/sparc.h
 PROMS   := $(patsubst %.S,$(BUILD)/%.bin,$(wildcard t_*.S))
 
-all: $(BUILD)/machine_test $(PROMS)
+all: $(BUILD)/machine_test $(BUILD)/chips_test $(PROMS)
+
+$(BUILD)/chips_test: chips_test.c $(SUN4C)/z8530.c $(SUN4C)/mk48t02.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) chips_test.c $(SUN4C)/z8530.c $(SUN4C)/mk48t02.c -o $@
 
 $(BUILD)/machine_test: $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
@@ -23,6 +27,7 @@ $(BUILD)/%.bin: %.S prom.h
 	$(LLVM)/llvm-objcopy -O binary -j .text $(BUILD)/$*.o $@
 
 test: all
+	$(BUILD)/chips_test
 	$(BUILD)/machine_test $(BUILD)
 
 clean:

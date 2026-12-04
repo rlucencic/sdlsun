@@ -5,10 +5,12 @@ shared desktop runtime `../sdlemu` (its CLAUDE.md: the runtime, the Pi, the
 console, the matrix). The plan: `docs/plan.md`; the hardware with sources:
 `docs/hardware.md`; **what's next: `TODO.md`**, its first open item.
 
-Unlike the other sdl* projects there's no ESP32 sibling: the machine
-(`components/sun4c`) and its CPU (`components/sparc`) are this repo's,
-platform independent, laid out as the siblings' cores are (a host harness
-each). Portable C, CMake, the runtime's conventions (`src/main.c` as the
+No ESP32 sibling yet: the machine (`components/sun4c`) and its CPU
+(`components/sparc`) are this repo's for now, platform independent, laid
+out as the siblings' cores are (a host harness each). **The user's
+direction (2026-12-04): try it on the Tab5 first, then the SDL version;
+faster and later CPUs (SS1+, SS2, sun4m) later.** The cores then move to
+an esp32 sibling, as in every other family (`docs/plan.md`). Portable C, CMake, the runtime's conventions (`src/main.c` as the
 other projects' glue, settings through `emu/nvs.h`, section `sun`; the
 data folder `~/sdlemu/sun`, its `roms/` the boot PROM).
 
@@ -46,7 +48,15 @@ address 0, no linker: labels by branches, absolute addresses as numbers;
 `make -C components/sun4c/host`, then `build/sun_host <PROM> [ms]` with
 `SUN_TRACE=<n>`, `SUN_TRACE_AT=<k>`, `SUN_RING=<n>`, `SUN_STOP=<pc>`,
 `SUN_STOP_ERROR`, `SUN_RAM_MB` (`host_main.c`). The PROM 2.9 runs linked
-at 0xFFE80000 (boot state's fetches find it at any address).
+at 0xFFE80000 (boot state's fetches find it at any address); ttya's output
+goes to the host runner's stdout, `SUN_TYPE='4500:n;9000:.version\r'`
+types (the PROM's command mode takes ~4.5 s to come up after `n`).
+
+The app: the console's `T <text>` types into ttya (`\n` Return), `tty`
+shows what ttya printed (8 KB), each line also in the log as `ttya`. The
+NVRAM is `~/sdlemu/sun/ss1-nvram.bin` (made with an ID PROM when missing:
+08:00:20 and three random bytes, a random serial), saved each second
+while changed.
 
 ## Firmware and software (not in git)
 

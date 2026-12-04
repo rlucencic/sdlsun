@@ -57,10 +57,27 @@ The hardware: [docs/hardware.md](docs/hardware.md). In order:
    ttya's SCC through ASI 2 0xF0000004; absent, that times out and the
    PROM loops through watchdog resets (the app: 9% of a PC core at 20 MHz).
 
-4. **Firmware**: the PROM to `ok` on the serial console (ttya): the SCC
-   first (the PROM's first device), then NVRAM and clock with the ID PROM,
-   auxiliary I/O, parity if the PROM tests it, whatever else its
-   self-test touches; the console's `T` typing to ttya.
+4. **Firmware**: the PROM to `ok` on the serial console (ttya). Under
+   way. Done 2026-12-04: the two Z8530 SCCs (`z8530.c`, asynchronous mode:
+   the baud rate generator's timing, the transmit buffer and shift
+   register, the receive FIFO at the line's rate, interrupts on level 12,
+   RR2's vector modified by status; ttya and ttyb, the keyboard and mouse
+   lines), the MK48T02 NVRAM and clock (`mk48t02.c`, the host's time plus
+   the offset the software sets; a new NVRAM gets an ID PROM: type 0x51,
+   08:00:20 and three random bytes, a random serial), the auxiliary
+   register (the LED; a floppy drive without a diskette). `chips_test`: 39
+   checks of both chips. The app keeps the NVRAM in
+   `~/sdlemu/sun/ss1-nvram.bin`, logs ttya's lines, types the console's
+   `T` into ttya and shows its output with `tty`. **The PROM 2.9 then
+   prints on ttya** ("Starting real time clock...", "Incorrect
+   configuration checksum; Setting NVRAM parameters to default values"),
+   probes the floppy controller (0xF7200000), which isn't there yet: "Data
+   Access Exception" and the restricted monitor's `>`; `n` gives `ok`
+   (`.version`: "Release 2.9 Version 9 created 92/11/09 09:26:32",
+   `printenv`, arithmetic). Left: the 82072 floppy controller (esp32emu's
+   `upd765` with the 82072's registers, programmed I/O, TC through the
+   auxiliary register, level 11), then the banner and the PROM's own
+   probes as on a real SS1; parity if the PROM tests it.
 
 5. **Storage and SunOS**: DMA, the 53C90, SCSI disks and a CD-ROM, `boot`,
    SunOS 4.1.4's installation from its CD image (4.0.3C's floppies need the
@@ -71,6 +88,13 @@ The hardware: [docs/hardware.md](docs/hardware.md). In order:
 
 7. **Networking and speed**: the LANCE (TAP, a packet file), profiles on
    the Pi, a Mac and a Ryzen; a faster interpreter only then.
+
+## The order (the user, 2026-12-04)
+
+The SPARC emulator is tried on the Tab5 first, the SDL version after:
+next is an esp32 project for the Tab5 with these cores (sdlsun then
+compiling them as its siblings do), the PROM's speed measured there.
+Faster and later CPUs (the SS1+'s 25 MHz, the SS2, sun4m) come later.
 
 ## Known limitations
 

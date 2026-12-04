@@ -18,11 +18,17 @@ the stats thread. A machine plugs in through `src/main.c`, as every sdl*
 project does.
 
 The other projects compile an ESP32 sibling's platform-independent core
-and esp32emu's CPU cores. sdlsun has no sibling: no ESP32 board can run a
-20 MHz SPARC with 8-16 MB of memory (the Tab5's 386 reached 43% of a
-DX-20). So its core and its CPU are its own, in `components/`, laid out as
-the siblings' are (platform independent, a host test harness each), and
-nothing goes into esp32emu (whose rule is that every board builds).
+and esp32emu's CPU cores. sdlsun started without one, its core and CPU in
+its own `components/` (platform independent, a host test harness each),
+on the guess that no board could run a 20 MHz SPARC with 8-16 MB (the
+Tab5's 386 reached 43% of a DX-20). **The user's direction (2026-12-04):
+the SPARC and MIPS emulators are tried on the Tab5 first, then as SDL
+emulators; faster and later CPUs later.** So the Tab5 comes next: an
+esp32 project holding `components/sparc` and `components/sun4c` (moved
+there, sdlsun compiling them as its siblings do), its speed measured on
+the PROM before the devices go much further. The SPARCstation 1's 20 MHz
+MB86901 is already the slowest sun4c; the SS1+, SS2 and the sun4m machines
+come after.
 
 ## Layout
 

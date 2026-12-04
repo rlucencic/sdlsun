@@ -12,9 +12,12 @@
  * control space (the context register, the system enable register, the bus
  * error registers, the cache's tag and data RAMs as storage: the cache
  * itself isn't emulated, its contents never used), the EPROM at its
- * physical address, the counters, the interrupt register and the memory
- * error register. Every other device is absent: an access times out (as
- * on a machine without it), once logged.
+ * physical address, the counters, the interrupt register, the memory
+ * error register, the two Z8530 SCCs (z8530.h: the serial ports ttya
+ * and ttyb, the keyboard and mouse lines), the NVRAM and clock (mk48t02.h)
+ * and the auxiliary register (the LED; the floppy drive's lines as a
+ * drive without a diskette: the 82072 isn't here yet). Every other device is absent:
+ * an access times out (as on a machine without it), once logged.
  *
  * Time: the CPU's clocks (sparc_t.clk) since power-on.
  */
@@ -23,6 +26,8 @@
 #include <stdint.h>
 #include "sparc.h"
 #include "sun4c_mmu.h"
+#include "z8530.h"
+#include "mk48t02.h"
 
 typedef enum {
     SUN4C_SS1,                      /* SPARCstation 1, Sun 4/60 */
@@ -75,8 +80,20 @@ typedef struct {
     const uint8_t *prom;            /* the boot PROM (the model's prom_bytes) */
     /* Messages (an absent device's first access, resets): NULL none */
     void (*log)(void *ctx, const char *text);
+    /* A character out of a serial line (SUN4C_TTYA ...), as its last bit leaves: NULL none */
+    void (*serial_tx)(void *ctx, int line, uint8_t byte);
+    /* The NVRAM (2 KB, the host's to keep: sun4c_nvram_new() makes a new
+     * one) and the clock's source, Unix seconds
+     */
+    uint8_t *nvram;
+    int64_t (*time_now)(void *ctx);
     void *ctx;
 } sun4c_config_t;
+
+/* The serial lines: the serial ports' SCC's channels A and B, the
+ * keyboard/mouse SCC's A (the keyboard) and B (the mouse)
+ */
+enum { SUN4C_TTYA, SUN4C_TTYB, SUN4C_KEYBOARD, SUN4C_MOUSE };
 
 typedef enum {
     SUN4C_RESET_POWER,
@@ -114,6 +131,9 @@ typedef struct sun4c {
     bool hold_error;                /* sun4c_run() returns at the CPU's error mode (no watchdog reset) */
     bool stop;                      /* set with sparc_end_run(): sun4c_run() returns (a breakpoint) */
     uint32_t logged;                /* absent devices already logged */
+    z8530_t scc[2];                 /* 0: the keyboard and mouse's (0xF0000000), 1: the serial ports' */
+    mk48t02_t nvram;                /* the NVRAM and clock, the ID PROM in it (0xF2000000) */
+    uint8_t aux;                    /* the auxiliary register's outputs (3 select, 2 TC, 1 eject, 0 LED) */
     uint32_t cache_tag[4096];
     uint8_t cache_data[65536];
     uint64_t resets;
@@ -126,6 +146,18 @@ void sun4c_reset(sun4c_t *m, sun4c_reset_t kind);
 void sun4c_run(sun4c_t *m, uint64_t until);
 /* A device's interrupt request at a level (`source` its bit) */
 void sun4c_irq(sun4c_t *m, int level, unsigned source, bool on);
+/* A character into a serial line's receiver (it lands at the line's rate);
+ * false if its queue is full
+ */
+bool sun4c_serial_input(sun4c_t *m, int line, uint8_t byte);
+
+/* A new NVRAM: zeros (the PROM sets its defaults), the ID PROM with the
+ * model's machine type, an Ethernet address (Sun's 08:00:20 and three
+ * bytes), the date of manufacture (Unix seconds) and a serial number (3
+ * bytes: the host ID is the machine type and these)
+ */
+void sun4c_nvram_new(uint8_t nvram[2048], sun4c_model_t model, const uint8_t ether[6], uint32_t date,
+                     uint32_t serial);
 
 /* Physical memory as the machine sees it (no MMU, no side effects): a byte
  * of type 0 space, or -1 where there's none (a hole, a timeout)

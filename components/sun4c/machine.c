@@ -131,12 +131,19 @@ static uint32_t counter_value(const sun4c_t *m, const sun4c_counter_t *c)
 
 static void plan_events(sun4c_t *m)
 {
-    m->next_event = m->counter[0].next < m->counter[1].next ? m->counter[0].next : m->counter[1].next;
+    uint64_t t = m->counter[0].next < m->counter[1].next ? m->counter[0].next : m->counter[1].next;
+    for (int i = 0; i < 2; i++) {
+        uint64_t s = z8530_next_event(&m->scc[i]);
+        t = s < t ? s : t;
+    }
+    m->next_event = t;
 }
 
-/* The counters' events due by now */
+/* The counters' and the SCCs' events due by now */
 static void events(sun4c_t *m)
 {
+    z8530_sync(&m->scc[0], m->cpu.clk);
+    z8530_sync(&m->scc[1], m->cpu.clk);
     bool changed = false;
     for (int i = 0; i < 2; i++) {
         sun4c_counter_t *c = &m->counter[i];
@@ -192,6 +199,69 @@ static void counters_write(sun4c_t *m, uint32_t pa, uint32_t v)
     }
 }
 
+/* ---- The SCCs (PM 4.2.1.1-2): channel B's control and data at +0 and +2,
+ * A's at +4 and +6; bytes (a wider access: the byte in every lane) ---- */
+
+static uint32_t scc_read(sun4c_t *m, int which, uint32_t a, int size)
+{
+    uint8_t v = z8530_read(&m->scc[which], (a & 4) ? Z8530_A : Z8530_B, a & 2, m->cpu.clk);
+    plan_events(m);
+    sparc_end_run(&m->cpu);                             /* (an event may be sooner now) */
+    return byte_lanes(v, size);
+}
+
+static void scc_write(sun4c_t *m, int which, uint32_t a, int size, uint32_t v)
+{
+    z8530_write(&m->scc[which], (a & 4) ? Z8530_A : Z8530_B, a & 2, (uint8_t)v, m->cpu.clk);
+    plan_events(m);
+    sparc_end_run(&m->cpu);
+}
+
+static void scc0_tx(void *ctx, int channel, uint8_t byte)
+{
+    sun4c_t *m = ctx;
+    if (m->cfg.serial_tx) {
+        m->cfg.serial_tx(m->cfg.ctx, channel == Z8530_A ? SUN4C_KEYBOARD : SUN4C_MOUSE, byte);
+    }
+}
+
+static void scc1_tx(void *ctx, int channel, uint8_t byte)
+{
+    sun4c_t *m = ctx;
+    if (m->cfg.serial_tx) {
+        m->cfg.serial_tx(m->cfg.ctx, channel == Z8530_A ? SUN4C_TTYA : SUN4C_TTYB, byte);
+    }
+}
+
+static void scc0_irq(void *ctx, bool on)
+{
+    sun4c_irq(ctx, 12, 1, on);
+}
+
+static void scc1_irq(void *ctx, bool on)
+{
+    sun4c_irq(ctx, 12, 2, on);
+}
+
+bool sun4c_serial_input(sun4c_t *m, int line, uint8_t byte)
+{
+    z8530_t *s = &m->scc[line == SUN4C_TTYA || line == SUN4C_TTYB ? 1 : 0];
+    int ch = line == SUN4C_TTYA || line == SUN4C_KEYBOARD ? Z8530_A : Z8530_B;
+    bool ok = z8530_receive(s, ch, byte, m->cpu.clk);
+    plan_events(m);
+    return ok;
+}
+
+/* ---- The auxiliary register (PM 4.2.1.10, at 0xF7400003): 7-6 read 1, 5
+ * density (1: the Sony drives give none), 4 diskette changed (1 while the
+ * drive is selected and holds no diskette: none here), 3-0 the outputs;
+ * all ones at reset ---- */
+
+static uint8_t aux_read(const sun4c_t *m)
+{
+    return (uint8_t)(0xE0 | ((m->aux & 0x08) ? 0x10 : 0) | (m->aux & 0x0F));
+}
+
 /* ---- Physical space ---- */
 
 /* Type 0: memory (PM 4.1). PA27 or PA26: a timeout; PA25:24 the set; an
@@ -245,6 +315,19 @@ static unsigned io_read(sun4c_t *m, uint32_t pa, uint32_t va, int size, uint32_t
         return absent(m, DEV_SBUS0 + ((pa >> 25) & 3), pa | 0xF0000000u);
     }
     switch ((pa >> 24) & 7) {
+    case 0:
+    case 1:
+        *v = scc_read(m, (pa >> 24) & 1, pa, size);
+        return 0;
+    case 2:                                             /* the NVRAM and clock: bytes, any width */
+        if (!m->cfg.nvram) {
+            return absent(m, DEV_NVRAM, pa | 0xF0000000u);
+        }
+        *v = 0;
+        for (int i = 0; i < size; i++) {
+            *v = *v << 8 | mk48t02_read(&m->nvram, pa + (uint32_t)i);
+        }
+        return 0;
     case 3:
         *v = lanes_get(counters_read(m, pa & ~3u), pa, size);
         return 0;
@@ -260,6 +343,12 @@ static unsigned io_read(sun4c_t *m, uint32_t pa, uint32_t va, int size, uint32_t
     case 6:
         *v = prom_word(m, va, size);
         return 0;
+    case 7:
+        if (((pa >> 20) & 15) == 4) {
+            *v = byte_lanes(aux_read(m), size);
+            return 0;
+        }
+        return absent(m, DEV_PRIVATE, pa | 0xF0000000u);
     default:
         return absent(m, (pa >> 24) & 7, pa | 0xF0000000u);
     }
@@ -271,6 +360,18 @@ static unsigned io_write(sun4c_t *m, uint32_t pa, int size, uint32_t v)
         return absent(m, DEV_SBUS0 + ((pa >> 25) & 3), pa | 0xF0000000u);
     }
     switch ((pa >> 24) & 7) {
+    case 0:
+    case 1:
+        scc_write(m, (pa >> 24) & 1, pa, size, v);
+        return 0;
+    case 2:
+        if (!m->cfg.nvram) {
+            return absent(m, DEV_NVRAM, pa | 0xF0000000u);
+        }
+        for (int i = 0; i < size; i++) {
+            mk48t02_write(&m->nvram, pa + (uint32_t)i, (uint8_t)(v >> (8 * (size - 1 - i))));
+        }
+        return 0;
     case 3:
         counters_write(m, pa & ~3u, lanes_put(counters_get(m, pa & ~3u), pa, size, v));
         return 0;
@@ -286,6 +387,12 @@ static unsigned io_write(sun4c_t *m, uint32_t pa, int size, uint32_t v)
         return 0;
     case 6:
         return 0;                                       /* (an EPROM: writes go nowhere) */
+    case 7:
+        if (((pa >> 20) & 15) == 4) {
+            m->aux = (uint8_t)(v & 0x0F);
+            return 0;
+        }
+        return absent(m, DEV_PRIVATE, pa | 0xF0000000u);
     default:
         return absent(m, (pa >> 24) & 7, pa | 0xF0000000u);
     }
@@ -360,8 +467,9 @@ static unsigned system_read(sun4c_t *m, uint32_t a, int size, uint32_t *v)
     case 0x9:
         *v = be_get(&m->cache_data[a & 0xFFFF], size);
         return 0;
-    case 0xF:
-        return absent(m, DEV_SERIAL_SCC, a);
+    case 0xF:                                           /* the serial ports' SCC, past the MMU */
+        *v = scc_read(m, 1, a, size);
+        return 0;
     default:
         return absent(m, DEV_SYSTEM, a);
     }
@@ -398,7 +506,8 @@ static unsigned system_write(sun4c_t *m, uint32_t a, int size, uint32_t v)
         be_put(&m->cache_data[a & 0xFFFF], size, v);
         return 0;
     case 0xF:
-        return absent(m, DEV_SERIAL_SCC, a);
+        scc_write(m, 1, a, size, v);
+        return 0;
     default:
         return absent(m, DEV_SYSTEM, a);
     }
@@ -512,6 +621,13 @@ static int bus_write(void *ctx, int asi, uint32_t addr, int size, uint32_t v)
 
 /* ---- The machine ---- */
 
+void sun4c_nvram_new(uint8_t nvram[2048], sun4c_model_t model, const uint8_t ether[6], uint32_t date,
+                     uint32_t serial)
+{
+    memset(nvram, 0, 2048);
+    mk48t02_sun_idprom(nvram, sun4c_model_info(model)->idprom_type, ether, date, serial);
+}
+
 bool sun4c_memory_sets(unsigned mb, uint8_t set_mb[4])
 {
     memset(set_mb, 0, 4);
@@ -534,6 +650,13 @@ void sun4c_init(sun4c_t *m, const sun4c_config_t *cfg)
     const sparc_model_t cpu = { .nwindows = 7, .impl = 0, .ver = 0, .v8 = false };    /* the MB86901 */
     const sparc_bus_t bus = { .ctx = m, .fetch = bus_fetch, .read = bus_read, .write = bus_write };
     sparc_init(&m->cpu, &cpu, &bus);
+    /* the SCCs' PCLK: 4.9152 MHz (9600 baud x 16 at time constant 14) */
+    z8530_config_t scc = { .pclk = 4915200, .time_hz = m->info->cpu_hz, .ctx = m, .tx = scc0_tx, .irq = scc0_irq };
+    z8530_init(&m->scc[0], &scc);
+    scc.tx = scc1_tx;
+    scc.irq = scc1_irq;
+    z8530_init(&m->scc[1], &scc);
+    mk48t02_init(&m->nvram, cfg->nvram, cfg->time_now, cfg->ctx);
     sun4c_reset(m, SUN4C_RESET_POWER);
 }
 
@@ -558,11 +681,14 @@ void sun4c_reset(sun4c_t *m, sun4c_reset_t kind)
     }
     m->sysen = 0;
     m->intreg = 0;
+    m->aux = 0x0F;
     m->memerr = 0;
     m->ser = kind == SUN4C_RESET_WATCHDOG ? SUN4C_SER_WATCHDOG : 0;
     m->async_irq = false;
     memset(m->irq, 0, sizeof(m->irq));
     m->reset_pending = false;
+    z8530_reset(&m->scc[0], m->cpu.clk);
+    z8530_reset(&m->scc[1], m->cpu.clk);
     for (int i = 0; i < 2; i++) {                       /* limit 0: free running */
         m->counter[i] = (sun4c_counter_t){ .base_clk = m->cpu.clk, .base_val = 1 };
         counter_plan(m, &m->counter[i]);

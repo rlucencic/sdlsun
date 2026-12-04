@@ -10,6 +10,9 @@
  *   SUN_RING=<n>       the last n instructions at the end (default 32)
  *   SUN_STOP=<pc>      stop when the CPU gets there (the ring and the state)
  *   SUN_STOP_ERROR     stop at the CPU's error mode instead of the watchdog reset
+ *   SUN_TYPE=<ms>:<text>[;...]   typed into ttya at those times (\r Return, \n too)
+ *
+ * ttya's output goes to stdout as it's sent (the traces too).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +21,7 @@
 
 static sun4c_t s_m;
 static uint8_t *s_ram;
+static uint8_t s_nvram[2048];
 static uint8_t s_prom[512 * 1024];
 
 static long s_trace_from, s_trace_n;
@@ -28,6 +32,50 @@ static uint64_t s_count;
 #define RING_MAX 4096
 static struct { uint32_t pc, insn; } s_ring[RING_MAX];
 static int s_ring_n = 32;
+
+static void serial_tx(void *ctx, int line, uint8_t byte)
+{
+    (void)ctx;
+    if (line == SUN4C_TTYA) {
+        putchar(byte);
+        fflush(stdout);
+    }
+}
+
+/* SUN_TYPE's entries */
+static struct { double ms; char text[256]; } s_type[32];
+static int s_type_n, s_type_next;
+
+static void parse_type(const char *spec)
+{
+    while (spec && *spec && s_type_n < 32) {
+        char *colon;
+        double ms = strtod(spec, &colon);
+        if (*colon != ':') {
+            break;
+        }
+        const char *p = colon + 1;
+        int n = 0;
+        while (*p && *p != ';' && n < 255) {
+            if (p[0] == '\\' && (p[1] == 'r' || p[1] == 'n')) {
+                s_type[s_type_n].text[n++] = '\r';
+                p += 2;
+            } else {
+                s_type[s_type_n].text[n++] = *p++;
+            }
+        }
+        s_type[s_type_n].text[n] = 0;
+        s_type[s_type_n++].ms = ms;
+        spec = *p == ';' ? p + 1 : NULL;
+    }
+}
+
+/* The clock: 2026-12-04 00:00 UTC at power-on, then the machine's time (runs that match) */
+static int64_t host_time(void *ctx)
+{
+    (void)ctx;
+    return 1796342400 + (int64_t)(s_m.cpu.clk / s_m.info->cpu_hz);
+}
 
 static void logger(void *ctx, const char *text)
 {
@@ -122,8 +170,12 @@ int main(int argc, char **argv)
         s_stop_set = true;
     }
     s_stop_error = getenv("SUN_STOP_ERROR") != NULL;
+    parse_type(getenv("SUN_TYPE"));
 
-    sun4c_config_t cfg = { .model = SUN4C_SS1, .prom = s_prom, .log = logger };
+    sun4c_config_t cfg = { .model = SUN4C_SS1, .prom = s_prom, .log = logger, .serial_tx = serial_tx,
+                           .nvram = s_nvram, .time_now = host_time };
+    /* a new NVRAM each run (an ID PROM for tests: 08:00:20:C0:FF:EE, serial 1) */
+    sun4c_nvram_new(s_nvram, SUN4C_SS1, (const uint8_t[]){ 0x08, 0x00, 0x20, 0xC0, 0xFF, 0xEE }, 1796342400, 1);
     if (n != sun4c_model_info(SUN4C_SS1)->prom_bytes) {
         fprintf(stderr, "%s: %zu bytes, not the SPARCstation 1's %u\n", argv[1], n,
                 (unsigned)sun4c_model_info(SUN4C_SS1)->prom_bytes);
@@ -142,7 +194,19 @@ int main(int argc, char **argv)
     uint64_t end = (uint64_t)(ms * 1000.0 * s_m.clk_us);
     s_m.hold_error = s_stop_error;
     while (s_m.cpu.clk < end && !s_stopped && !s_m.cpu.error_mode) {
-        sun4c_run(&s_m, end);
+        uint64_t to = end;
+        if (s_type_next < s_type_n) {
+            uint64_t at = (uint64_t)(s_type[s_type_next].ms * 1000.0 * s_m.clk_us);
+            if (at <= s_m.cpu.clk) {
+                for (const char *t = s_type[s_type_next].text; *t; t++) {
+                    sun4c_serial_input(&s_m, SUN4C_TTYA, (uint8_t)*t);
+                }
+                s_type_next++;
+                continue;
+            }
+            to = at < end ? at : end;
+        }
+        sun4c_run(&s_m, to);
     }
     if (s_m.cpu.error_mode) {
         printf("error mode: trap %02X with traps disabled\n", s_m.cpu.last_tt);

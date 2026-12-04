@@ -15,11 +15,14 @@
  */
 #include <ctype.h>
 #include <dirent.h>
+#include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include "emu/console.h"
 #include "emu/emu.h"
 #include "emu/log.h"
 #include "settings.h"
@@ -115,6 +118,163 @@ static bool load_prom(sun4c_model_t model)
     return s_prom_size != 0;
 }
 
+/* ---- The NVRAM: <data>/sun/<model>-nvram.bin, a new one (with an ID
+ * PROM: a random Ethernet address and serial number) when there's none ---- */
+
+static uint8_t s_nvram[2048];
+static char s_nvram_path[1024];
+
+static void nvram_load(void)
+{
+    snprintf(s_nvram_path, sizeof(s_nvram_path), "%s/sun/ss1-nvram.bin", emu_data_dir());
+    FILE *f = fopen(s_nvram_path, "rb");
+    if (f && fread(s_nvram, 1, sizeof(s_nvram), f) == sizeof(s_nvram)) {
+        fclose(f);
+        return;
+    }
+    if (f) {
+        fclose(f);
+    }
+    uint8_t r[6] = { 0 };
+    FILE *u = fopen("/dev/urandom", "rb");
+    if (!u || fread(r, 1, sizeof(r), u) != sizeof(r)) {
+        uint32_t t = (uint32_t)time(NULL);
+        memcpy(r, &t, 4);
+    }
+    if (u) {
+        fclose(u);
+    }
+    const uint8_t ether[6] = { 0x08, 0x00, 0x20, r[0], r[1], r[2] };
+    sun4c_nvram_new(s_nvram, settings.model, ether, (uint32_t)time(NULL), (uint32_t)(r[3] << 16 | r[4] << 8 | r[5]));
+    EMU_LOGI(TAG, "a new NVRAM: Ethernet 08:00:20:%02x:%02x:%02x, host ID %02x%02x%02x%02x", r[0], r[1], r[2],
+             sun4c_model_info(settings.model)->idprom_type, r[3], r[4], r[5]);
+}
+
+static void nvram_save(void)
+{
+    if (!s_running || !s_mach->nvram.dirty || !s_nvram_path[0]) {
+        return;
+    }
+    s_mach->nvram.dirty = false;
+    FILE *f = fopen(s_nvram_path, "wb");
+    if (!f || fwrite(s_nvram, 1, sizeof(s_nvram), f) != sizeof(s_nvram)) {
+        EMU_LOGW(TAG, "can't write %s", s_nvram_path);
+    }
+    if (f) {
+        fclose(f);
+    }
+}
+
+static int64_t host_time(void *ctx)
+{
+    (void)ctx;
+    return (int64_t)time(NULL);
+}
+
+/* ---- ttya: its output a line at a time to the log and kept for the
+ * console's `tty`; typing (the console's T) into its receiver ---- */
+
+static char s_tty_line[256];
+static int s_tty_len;
+static char s_tty_ring[8192];
+static unsigned s_tty_pos;
+static pthread_mutex_t s_type_mutex = PTHREAD_MUTEX_INITIALIZER;
+static char s_type_buf[4096];
+static unsigned s_type_head, s_type_tail;
+
+static void serial_tx(void *ctx, int line, uint8_t byte)
+{
+    (void)ctx;
+    if (line != SUN4C_TTYA) {
+        return;
+    }
+    s_tty_ring[s_tty_pos++ % sizeof(s_tty_ring)] = (char)byte;
+    if (byte == '\n' || s_tty_len == (int)sizeof(s_tty_line) - 1) {
+        s_tty_line[s_tty_len] = 0;
+        EMU_LOGI("ttya", "%s", s_tty_line);
+        s_tty_len = 0;
+    } else if (byte >= 0x20 && byte < 0x7F) {
+        s_tty_line[s_tty_len++] = (char)byte;
+    }
+}
+
+static void type_text(const char *text)
+{
+    pthread_mutex_lock(&s_type_mutex);
+    for (; *text && s_type_head - s_type_tail < sizeof(s_type_buf); text++) {
+        s_type_buf[s_type_head++ % sizeof(s_type_buf)] = *text == '\n' ? '\r' : *text;
+    }
+    pthread_mutex_unlock(&s_type_mutex);
+}
+
+/* The typed characters into ttya's receiver (it takes them at its rate) */
+static void type_drain(void)
+{
+    pthread_mutex_lock(&s_type_mutex);
+    while (s_type_tail != s_type_head &&
+           sun4c_serial_input(s_mach, SUN4C_TTYA, (uint8_t)s_type_buf[s_type_tail % sizeof(s_type_buf)])) {
+        s_type_tail++;
+    }
+    pthread_mutex_unlock(&s_type_mutex);
+}
+
+static bool typing(void)
+{
+    pthread_mutex_lock(&s_type_mutex);
+    bool busy = s_type_head != s_type_tail;
+    pthread_mutex_unlock(&s_type_mutex);
+    if (!busy && s_running) {
+        const z8530_channel_t *c = &s_mach->scc[1].ch[Z8530_A];
+        busy = c->rx_head != c->rx_tail || c->rx_n > 0;
+    }
+    return busy;
+}
+
+/*   T <text>   typed into ttya (\n Return)
+ *   tty        what ttya printed last (up to 8 KB)
+ */
+static bool console_command(const char *line)
+{
+    if (line[0] == 'T') {
+        static char text[512];
+        const char *p = line + 1;
+        while (*p == ' ') {
+            p++;
+        }
+        int n = 0;
+        for (; *p && n < (int)sizeof(text) - 1; p++) {
+            if (p[0] == '\\' && p[1] == 'n') {
+                text[n++] = '\n';
+                p++;
+            } else {
+                text[n++] = *p;
+            }
+        }
+        text[n] = 0;
+        type_text(text);
+        return true;
+    }
+    if (!strcmp(line, "tty")) {
+        unsigned n = s_tty_pos < sizeof(s_tty_ring) ? s_tty_pos : (unsigned)sizeof(s_tty_ring);
+        for (unsigned i = s_tty_pos - n; i != s_tty_pos; i++) {
+            emu_console_printf("%c", s_tty_ring[i % sizeof(s_tty_ring)]);
+        }
+        emu_console_printf("\n");
+        return true;
+    }
+    return false;
+}
+
+static void every_second(void)
+{
+    nvram_save();
+}
+
+static void shutdown_(void)
+{
+    nvram_save();
+}
+
 /* ---- The machine ---- */
 
 static void machine_log(void *ctx, const char *text)
@@ -137,7 +297,9 @@ static bool start(void)
         emu_set_message(msg);
         return false;
     }
-    sun4c_config_t cfg = { .model = settings.model, .ram = s_ram, .prom = s_prom, .log = machine_log };
+    nvram_load();
+    sun4c_config_t cfg = { .model = settings.model, .ram = s_ram, .prom = s_prom, .log = machine_log,
+                           .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time };
     if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
         emu_set_message("No such memory on this model.");
         return false;
@@ -167,6 +329,7 @@ static void run_frame(void)
     uint32_t hz = s_mach->info->cpu_hz;
     uint64_t clocks = (hz + s_frame_rem) / 66;
     s_frame_rem = (hz + s_frame_rem) % 66;
+    type_drain();
     sun4c_run(s_mach, s_mach->cpu.clk + clocks);
 }
 
@@ -339,6 +502,10 @@ static const emu_machine_t machine = {
     .disks = &disks,
     .status = status,
     .console_info = console_info,
+    .console_command = console_command,
+    .typing = typing,
+    .every_second = every_second,
+    .shutdown = shutdown_,
 };
 
 int main(int argc, char **argv)
