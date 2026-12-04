@@ -1,0 +1,51 @@
+# sdlsun: Sun's SPARCstation 1 on sdlemu
+
+A sun4c workstation emulator (the SPARCstation 1, Sun 4/60, first) on the
+shared desktop runtime `../sdlemu` (its CLAUDE.md: the runtime, the Pi, the
+console, the matrix). The plan: `docs/plan.md`; the hardware with sources:
+`docs/hardware.md`; **what's next: `TODO.md`**, its first open item.
+
+Unlike the other sdl* projects there's no ESP32 sibling: the machine
+(`components/sun4c`) and its CPU (`components/sparc`) are this repo's,
+platform independent, laid out as the siblings' cores are (a host harness
+each). Portable C, CMake, the runtime's conventions (`src/main.c` as the
+other projects' glue, settings through `emu/nvs.h`, section `sun`; the
+data folder `~/sdlemu/sun`, its `roms/` the boot PROM).
+
+Written from documentation: Sun's manuals and the chips' data sheets
+(bitsavers), the SPARC architecture manuals, BSD-licensed kernels (NetBSD,
+OpenBSD) as documentation. MAME, TME and QEMU only to compare behaviour,
+never copied (as the esp32 projects do with GPL emulators).
+
+## Build and run
+
+```sh
+PKG_CONFIG_PATH=~/.local/sdl3/lib/pkgconfig cmake -S . -B build -G Ninja && cmake --build build
+build/sdlsun --help
+```
+
+On the Linux PC SDL 3 is in `~/.local/sdl3` (`LD_LIBRARY_PATH` to its
+`lib` to run). Headless: `SDL_VIDEO_DRIVER=offscreen`, a scratch data
+folder (`-d`) and settings (`XDG_CONFIG_HOME`), the console on a port of
+its own (`-p`): `i`, `status`, `window x.png`. The Pi: `../sdlemu/tools/pi.sh
+sdlsun build` once it's in the runtime's lists.
+
+## Firmware and software (not in git)
+
+- Boot PROM 2.9: archive.org's `sunshack_bootroms`, `ss1_v2.9.tar.gz`
+  (`SS1V29.ROM`, 128 KB, CRC-32 E3F103A9, SHA-1
+  5e95835f1090ea94859bd005757f0e7b5e86181b); a copy in
+  `~/Development/sun-dl/2026-12-04/rom/`. Into `~/sdlemu/sun/roms/`.
+- SunOS: archive.org's `sunos_202004` (4.0.3C floppies, 4.1.2, 4.1.3,
+  4.1.3_U1B, 4.1.4 CD images); 4.1.4 and 4.0.3C in
+  `~/Development/sun-dl/2026-12-04/sunos/`, checked against the item's
+  MD5s (4.1.4's README gives the unpacked image's).
+
+## Working with the user
+
+- Expects changes built and checked (here, then the Pi), then a short
+  report of what was verified and what wasn't.
+- Local commits in logical increments on `main` (the project's brief asks
+  for them); a push, and a GitHub repo to push to, only when asked.
+- Keep their private data (network names, addresses, disk images) out of
+  anything published.
