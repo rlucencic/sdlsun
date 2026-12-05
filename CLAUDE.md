@@ -48,8 +48,12 @@ network emulated): `SUN_TYPE='12500:\B;13000:n;21000:\r;22000:.version\r'`
 breaks into its monitor (`\B`, a break on ttya), asks for `ok` and types
 (the first line after `n` is lost: a blank one first).
 
-The app: the console's `T <text>` types into ttya (`\n` Return), `Y`
-shows what ttya printed (8 KB), each line also in the log as `ttya`. The
+The app: the window is a terminal on ttya (esp32emu's `term`; the serial
+chip is esp32emu's `z8530` too, both through `sdlemu_add_cores()`), the
+keyboard types into it, Pause sends a break. The console's `T <text>`
+types into ttya (`\n` Return), `Y` shows what ttya printed (8 KB), `B`
+sends a break, each line also in the log as `ttya`. The machine's cache
+RAMs are the glue's (`cfg.cache_ram`, `SUN4C_CACHE_RAM_BYTES`). The
 NVRAM is `~/sdlemu/sun/ss1-nvram.bin` (made with an ID PROM when missing:
 08:00:20 and three random bytes, a random serial), saved each second
 while changed.

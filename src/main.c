@@ -27,6 +27,7 @@
 #include "emu/log.h"
 #include "settings.h"
 #include "sun4c.h"
+#include "term.h"
 
 static const char *TAG = "main";
 
@@ -182,12 +183,18 @@ static pthread_mutex_t s_type_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char s_type_buf[4096];
 static unsigned s_type_head, s_type_tail;
 
+/* The terminal on ttya, drawn in the window: grey on black (esp32sun's
+ * components/term; no framebuffer yet)
+ */
+static term_t s_term;
+
 static void serial_tx(void *ctx, int line, uint8_t byte)
 {
     (void)ctx;
     if (line != SUN4C_TTYA) {
         return;
     }
+    term_put(&s_term, byte);
     s_tty_ring[s_tty_pos++ % sizeof(s_tty_ring)] = (char)byte;
     if (byte == '\n' || s_tty_len == (int)sizeof(s_tty_line) - 1) {
         s_tty_line[s_tty_len] = 0;
@@ -198,19 +205,33 @@ static void serial_tx(void *ctx, int line, uint8_t byte)
     }
 }
 
-static void type_text(const char *text)
+static void type_bytes(const uint8_t *bytes, int n)
 {
     pthread_mutex_lock(&s_type_mutex);
-    for (; *text && s_type_head - s_type_tail < sizeof(s_type_buf); text++) {
-        s_type_buf[s_type_head++ % sizeof(s_type_buf)] = *text == '\n' ? '\r' : *text;
+    for (int i = 0; i < n && s_type_head - s_type_tail < sizeof(s_type_buf); i++) {
+        s_type_buf[s_type_head++ % sizeof(s_type_buf)] = (char)bytes[i];
     }
     pthread_mutex_unlock(&s_type_mutex);
 }
 
+static void type_text(const char *text)
+{
+    for (; *text; text++) {
+        uint8_t c = *text == '\n' ? '\r' : (uint8_t)*text;
+        type_bytes(&c, 1);
+    }
+}
+
 /* The typed characters into ttya's receiver (it takes them at its rate) */
+static int s_break;                     /* the console's B, Pause: 2 asked, 1 held for a frame */
+
 static void type_drain(void)
 {
     pthread_mutex_lock(&s_type_mutex);
+    if (s_break) {                      /* a break on ttya: held one frame (~15 ms), the PROM's abort */
+        sun4c_serial_break(s_mach, SUN4C_TTYA, s_break == 2);
+        s_break--;
+    }
     while (s_type_tail != s_type_head &&
            sun4c_serial_input(s_mach, SUN4C_TTYA, (uint8_t)s_type_buf[s_type_tail % sizeof(s_type_buf)])) {
         s_type_tail++;
@@ -230,11 +251,18 @@ static bool typing(void)
     return busy;
 }
 
-/*   T <text>   typed into ttya (\n Return)
+/*   B          a break on ttya: the console's abort (Stop-A), to the PROM's monitor
+ *   T <text>   typed into ttya (\n Return)
  *   Y          what ttya printed last (up to 8 KB)
  */
 static bool console_command(const char *line)
 {
+    if (!strcmp(line, "B")) {
+        pthread_mutex_lock(&s_type_mutex);
+        s_break = 2;
+        pthread_mutex_unlock(&s_type_mutex);
+        return true;
+    }
     if (line[0] == 'T') {
         static char text[512];
         const char *p = line + 1;
@@ -298,7 +326,8 @@ static bool start(void)
         return false;
     }
     nvram_load();
-    sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .log = machine_log,
+    static uint8_t cache_ram[SUN4C_CACHE_RAM_BYTES];
+    sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .cache_ram = cache_ram, .log = machine_log,
                            .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time };
     if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
         emu_set_message("No such memory on this model.");
@@ -308,6 +337,7 @@ static bool start(void)
     for (int i = 0; i < 4; i++) {
         cfg.set_ram[i] = s_ram + ((size_t)i << 24);
     }
+    term_init(&s_term, 1152, 900, 0xC618, 0x0000);
     sun4c_init(s_mach, &cfg);
     s_frame_rem = 0;
     s_running = true;
@@ -333,7 +363,7 @@ static void run_frame(void)
     uint64_t clocks = (hz + s_frame_rem) / 66;
     s_frame_rem = (hz + s_frame_rem) % 66;
     type_drain();
-    sun4c_run(s_mach, s_mach->cpu.clk + clocks);
+    sun4c_run(s_mach, sparc_clk(&s_mach->cpu) + clocks);
 }
 
 static bool halted(void)
@@ -341,8 +371,9 @@ static bool halted(void)
     return false;
 }
 
-/* The picture: the SPARCstation 1's usual screen, 1152 x 900 (nothing on
- * it yet: no framebuffer emulated)
+/* The picture: the SPARCstation 1's usual screen, 1152 x 900: the terminal
+ * on ttya (no framebuffer yet), its 80 x 34 cells where the Sun console's
+ * text would be
  */
 static void screen_mode(emu_screen_t *mode)
 {
@@ -353,19 +384,38 @@ static void screen_mode(emu_screen_t *mode)
 
 static uint32_t screen_signature(void)
 {
-    return 0;
+    return term_signature(&s_term);
 }
 
 static void render_line(int y, uint16_t *dst)
 {
-    (void)y;
-    memset(dst, 0, 1152 * sizeof(uint16_t));
+    term_render_line(&s_term, y, dst);
 }
+
+/* The keyboard: keys as the terminal on ttya sends them (a US layout);
+ * Pause/Break a break on the line (the PROM's abort, as Stop-A)
+ */
+static uint8_t s_mods;
 
 static void hid_key(uint8_t usage, bool pressed)
 {
-    (void)usage;
-    (void)pressed;
+    if (usage >= 0xE0 && usage <= 0xE7) {
+        s_mods = (uint8_t)(pressed ? s_mods | (1u << (usage - 0xE0)) : s_mods & ~(1u << (usage - 0xE0)));
+        return;
+    }
+    if (usage == 0x48) {
+        if (pressed) {
+            pthread_mutex_lock(&s_type_mutex);
+            s_break = 2;
+            pthread_mutex_unlock(&s_type_mutex);
+        }
+        return;
+    }
+    uint8_t out[4];
+    int n = pressed ? term_key(usage, (s_mods & 0x22) != 0, (s_mods & 0x11) != 0, out) : 0;
+    if (n) {
+        type_bytes(out, n);
+    }
 }
 
 /* ---- The data folder: sun/, its roms/ the boot PROM's (no drives yet:

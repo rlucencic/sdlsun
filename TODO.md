@@ -9,7 +9,9 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
   CRC-32 table), the NVRAM in `~/sdlemu/sun/ss1-nvram.bin`, ttya's lines in the log, the console's
   `T` typing into ttya and `Y` showing its output, status rows. Checked headless on the Linux PC
   and built on the Pi 5 (GCC 15, no warnings): the PROM 2.9 to `ok`.
-- A terminal on the window for ttya while there's no framebuffer (the screen is black now).
+- Done 2026-12-05: a terminal on the window for ttya while there's no framebuffer (esp32emu's
+  `term`, with its `z8530`, through `sdlemu_add_cores()`), the keyboard into ttya, the break (the
+  console's `B`, the Pause key). Checked headless: the banner, `B`, `n`, `ok`, `banner`.
 - In sdlemu's build matrix and smoke test since 2026-12-05 (`ci_build.sh --run sun`: built without
   warnings, the setup screen drawn). Left: a Mac build.
 - The debugger hook (sdlemu's emudbg) for the SPARC.
