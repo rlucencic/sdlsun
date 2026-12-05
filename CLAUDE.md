@@ -24,8 +24,7 @@ On the Linux PC SDL 3 is in `~/.local/sdl3` (`LD_LIBRARY_PATH` to its
 `lib` to run). Headless: `SDL_VIDEO_DRIVER=offscreen`, a scratch data
 folder (`-d`) and settings (`XDG_CONFIG_HOME`), the console on a port of
 its own (`-p`): `i`, `status`, `window x.png`. The Pi: `../sdlemu/tools/pi.sh
-sdlsun build` (sdlemu's build matrix, `ci_build.sh`, doesn't list sdlsun
-yet).
+sdlsun build` (in sdlemu's build matrix: `ci_build.sh --run sun`).
 
 The cores' tests are esp32sun's: `make -C ../esp32sun/components/sparc/test test PYTHON=<python>`
 (LLVM 18's `llvm-mc`/`llvm-objcopy` for the assembled programs and the
@@ -67,7 +66,7 @@ while changed.
 
 - Expects changes built and checked (here, then the Pi), then a short
   report of what was verified and what wasn't.
-- Local commits in logical increments on `main` (the project's brief asks
-  for them); a push, and a GitHub repo to push to, only when asked.
+- Commits in logical increments on `main`, pushed to
+  `github.com/rlucencic/sdlsun` (public since 2026-12-05) when the user asks.
 - Keep their private data (network names, addresses, disk images) out of
   anything published.

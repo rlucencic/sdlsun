@@ -10,6 +10,7 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
   `T` typing into ttya and `Y` showing its output, status rows. Checked headless on the Linux PC
   and built on the Pi 5 (GCC 15, no warnings): the PROM 2.9 to `ok`.
 - A terminal on the window for ttya while there's no framebuffer (the screen is black now).
-- sdlemu's build matrix and smoke test (`ci_build.sh` doesn't list sdlsun yet), a Mac build.
+- In sdlemu's build matrix and smoke test since 2026-12-05 (`ci_build.sh --run sun`: built without
+  warnings, the setup screen drawn). Left: a Mac build.
 - The debugger hook (sdlemu's emudbg) for the SPARC.
 - Windows: sdlemu builds on Linux and macOS only (WSL 2 meanwhile).
