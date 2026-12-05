@@ -32,8 +32,9 @@ target_include_directories(sdlsun PRIVATE
     src
     "${ESP32SUN_DIR}/components/sun4c/include"
     "${ESP32SUN_DIR}/components/sparc/include")
-# The serial chip and the terminal on ttya: esp32emu's, shared with esp32sgi
-sdlemu_add_cores(sdlsun z8530 term)
+# The serial chip, the terminal on ttya and the SCSI targets: esp32emu's,
+# shared with esp32sgi
+sdlemu_add_cores(sdlsun z8530 term scsi)
 target_link_libraries(sdlsun PRIVATE sdlemu)
 target_compile_options(sdlsun PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
