@@ -57,7 +57,10 @@ the command line goes into the first drive that takes it. SunOS 4.1.4
 installed (esp32sun's `docs/sunos-install.md`) boots to `ss1 login:`
 headless: `sdlsun -S -d <dir> <dir>/sun/SUNOS414.IMG`, the console's `B`,
 `T n`, a blank `T \n`, `T boot disk\n` (`warp` speeds it up). esp32emu's
-`scsi` is among the cores (the 53C90's targets).
+`scsi` (the 53C90's targets) and `diskspace` are among the cores: the
+status shows each disk's free space (the Sun label's UFS partitions, as
+df counts them) and "Free RAM" while SunOS runs (esp32sun's `sunos.h`:
+the kernel's freemem of physmem).
 
 The app: the window is a terminal on ttya (esp32emu's `term`; the serial
 chip is esp32emu's `z8530` too, both through `sdlemu_add_cores()`), the

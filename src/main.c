@@ -30,6 +30,8 @@
 #include "emu/json.h"
 #include "emu/log.h"
 #include "diskcache.h"
+#include "diskspace.h"
+#include "sunos.h"
 #include "settings.h"
 #include "sun4c.h"
 #include "term.h"
@@ -331,6 +333,11 @@ typedef struct {
     uint8_t *window;
     i82072_diskette_t diskette;
     uint32_t reads, writes;
+    /* free space as its filesystems count it (UFS on a Sun label), for
+     * status(): counted at insert and after its writes reach the image */
+    bool space_ok;
+    uint64_t space_free, space_size;
+    uint32_t space_writes;
 } drive_t;
 
 static drive_t s_drive[DRIVES];
@@ -380,6 +387,23 @@ static bool diskette_size(uint64_t bytes)
     return bytes < UINT32_MAX && i82072_diskette_geometry((uint32_t)bytes, &g);
 }
 
+/* The free space on the image (it must be up to date: the window flushed) */
+static void drive_count_space(int drive)
+{
+    drive_t *d = &s_drive[drive];
+    const diskspace_disk_t disk = { .read = image_read, .ctx = d, .size = d->bytes };
+    diskspace_t sp;
+    bool ok = false;
+    if (d->fd >= 0 && drive != DRIVE_CD) {      /* (a CD: read only, nothing to count) */
+        ok = diskspace_sun_disk(&disk, &sp) || (drive == DRIVE_FD && diskspace_ufs(&disk, 0, &sp));
+    }
+    d->space_free = ok ? sp.free : 0;
+    d->space_size = ok ? sp.size : 0;
+    d->space_ok = ok;
+}
+
+static bool s_kernel_tried;             /* SunOS's symbols looked for on the disks (sunos_poll()) */
+
 static void drive_close(int drive)
 {
     drive_t *d = &s_drive[drive];
@@ -392,6 +416,8 @@ static void drive_close(int drive)
     d->fd = -1;
     d->path[0] = 0;
     d->bytes = 0;
+    d->space_ok = false;
+    s_kernel_tried = false;
 }
 
 static void drive_eject(int drive)
@@ -448,8 +474,12 @@ static bool drive_insert(int drive, const char *path)
         if (s_running) {
             sun4c_floppy_insert(s_mach, &d->diskette);
         }
+        drive_count_space(drive);
+        d->space_writes = d->writes;
         return true;
     }
+    drive_count_space(drive);
+    s_kernel_tried = false;
     const scsi_io_t raw = { .read = image_read, .write = image_write, .ctx = d };
     diskcache_init(&d->cache, &raw, d->window, d->bytes);
     const scsi_io_t io = diskcache_io(&d->cache);
@@ -529,8 +559,47 @@ static void drives_flush(void)
     for (int d = 0; d < DRIVE_FD; d++) {
         if (s_drive[d].fd >= 0 && diskcache_dirty(&s_drive[d].cache)) {
             diskcache_flush(&s_drive[d].cache);
+            drive_count_space(d);
         }
     }
+    drive_t *f = &s_drive[DRIVE_FD];
+    if (f->fd >= 0 && f->writes != f->space_writes) {
+        f->space_writes = f->writes;
+        drive_count_space(DRIVE_FD);
+    }
+}
+
+/* ---- SunOS's memory: the kernel's freemem and physmem (their addresses
+ * from /vmunix on the boot disk's root partition, read once a boot), read
+ * through the MMU each second (esp32sun's sunos.h) ---- */
+
+static sunos_kernel_t s_kernel;
+static uint64_t s_kernel_resets;
+static volatile bool s_sunos_up;
+static volatile uint32_t s_sunos_free_kb, s_sunos_total_kb;
+
+static void sunos_poll(void)
+{
+    if (s_mach->resets != s_kernel_resets) {    /* (rebooted: another kernel, perhaps) */
+        s_kernel_resets = s_mach->resets;
+        s_kernel_tried = false;
+    }
+    if (!s_kernel_tried) {
+        s_kernel_tried = true;
+        memset(&s_kernel, 0, sizeof(s_kernel));
+        for (int d = DRIVE_SD0; d <= DRIVE_SD1 && !s_kernel.known; d++) {
+            if (s_drive[d].fd >= 0) {
+                diskcache_flush(&s_drive[d].cache);
+                const sunos_disk_t disk = { .read = image_read, .ctx = &s_drive[d] };
+                sunos_kernel(&disk, &s_kernel);
+            }
+        }
+    }
+    uint32_t free_kb = 0, total_kb = 0;
+    bool up = sunos_memory(s_mach, &s_kernel, &free_kb, &total_kb);
+    s_sunos_free_kb = free_kb;
+    s_sunos_total_kb = total_kb;
+    s_sunos_up = up;
 }
 
 static void floppy_ejected(void *ctx)
@@ -595,8 +664,13 @@ static void drives_status(emu_json_t *j)
             snprintf(detail, sizeof(detail), "%u x %u x %u at %u kbit/s", dr->diskette.cylinders,
                      dr->diskette.heads, dr->diskette.sectors, dr->diskette.kbps);
         }
-        emu_json_drive(j, s_drive_names[d], disks_name(d), dr->read_only, false, reads, writes,
-                       detail[0] ? detail : NULL);
+        if (dr->space_ok) {
+            emu_json_drive_space(j, s_drive_names[d], disks_name(d), dr->read_only, false, reads, writes,
+                                 detail[0] ? detail : NULL, dr->space_free, dr->space_size);
+        } else {
+            emu_json_drive(j, s_drive_names[d], disks_name(d), dr->read_only, false, reads, writes,
+                           detail[0] ? detail : NULL);
+        }
     }
 }
 
@@ -672,6 +746,7 @@ static void run_frame(void)
     if (++frames >= 66) {                       /* (a second: written sectors to the image) */
         frames = 0;
         drives_flush();
+        sunos_poll();
     }
 }
 
@@ -815,6 +890,12 @@ static void status(emu_json_t *j, int section)
                  (unsigned)c->pc, (unsigned)sparc_get_psr(c), (s_mach->sysen & 0x80) ? "MMU on" : "boot state",
                  (unsigned long long)c->insns, (unsigned long long)s_mach->resets);
         emu_json_row(j, "CPU", text);
+        uint32_t free_kb = s_sunos_free_kb, total_kb = s_sunos_total_kb;
+        if (s_sunos_up && total_kb) {
+            snprintf(text, sizeof(text), "SunOS is running: %u KB of %u KB free <span class=\"dim\">(the "
+                     "kernel's freemem of physmem, vmstat's fre)</span>", (unsigned)free_kb, (unsigned)total_kb);
+            emu_json_row_bar(j, "Free RAM", text, 100 - (int)((uint64_t)free_kb * 100 / total_kb));
+        }
     }
     if (s_prom_size) {
         snprintf(text, sizeof(text), "%s, %u KB: %s", s_prom_file, (unsigned)(s_prom_size >> 10),
