@@ -48,6 +48,17 @@ network emulated): `SUN_TYPE='12500:\B;13000:n;21000:\r;22000:.version\r'`
 breaks into its monitor (`\B`, a break on ttya), asks for `ok` and types
 (the first line after `n` is lost: a blank one first).
 
+The drives (since 2026-12-05, as esp32sun's on the Tab5): images in the
+data folder's `sun/` (`.img`, `.iso`), sd0 (SCSI 3), sd1 (SCSI 1), the
+CD-ROM (SCSI 6), the floppy (diskettes by size); read and written in place
+through esp32sun's `diskcache.h` window, flushed every second and at the
+end; blank disks of format.dat's sizes (SUN0424 the default). An image on
+the command line goes into the first drive that takes it. SunOS 4.1.4
+installed (esp32sun's `docs/sunos-install.md`) boots to `ss1 login:`
+headless: `sdlsun -S -d <dir> <dir>/sun/SUNOS414.IMG`, the console's `B`,
+`T n`, a blank `T \n`, `T boot disk\n` (`warp` speeds it up). esp32emu's
+`scsi` is among the cores (the 53C90's targets).
+
 The app: the window is a terminal on ttya (esp32emu's `term`; the serial
 chip is esp32emu's `z8530` too, both through `sdlemu_add_cores()`), the
 keyboard types into it, Pause sends a break. The console's `T <text>`
