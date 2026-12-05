@@ -8,8 +8,10 @@
 
 ## Status
 
-The boot PROM 2.9 runs to its `ok` prompt on the serial port ttya (the log and the console's `Y`;
-`T` types). No floppy, disks, framebuffer or keyboard yet. The machine itself is
+The boot PROM 2.9 and SunOS 4.1.4 (installed from its CD) run on a bwtwo framebuffer in SBus
+slot 3 (its FCode PROM our own), with the Type 4 keyboard and the mouse: SunOS's console and
+SunView. Without the framebuffer (the setup's Framebuffer: None) the window is a terminal on the
+serial port ttya. SCSI disks, a CD-ROM and the floppy take images. The machine itself is
 [esp32sun](../esp32sun)'s (the M5Stack Tab5's project, built here too): its
 [TODO.md](../esp32sun/TODO.md) has the roadmap.
 

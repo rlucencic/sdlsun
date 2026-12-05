@@ -12,6 +12,10 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
 - Done 2026-12-05: a terminal on the window for ttya while there's no framebuffer (esp32emu's
   `term`, with its `z8530`, through `sdlemu_add_cores()`), the keyboard into ttya, the break (the
   console's `B`, the Pause key). Checked headless: the banner, `B`, `n`, `ok`, `banner`.
+- Done 2026-12-05: esp32sun's bwtwo in the window (the setup row Framebuffer), the Type 4
+  keyboard by position, the grabbed mouse as the Sun mouse, the console's `M` and `K`; SunOS
+  4.1.4's console and SunView in it (checked headless: the root menu, a Shell Tool, typing). Left:
+  the same with real keys and the mouse in a window here (xdotool), the cgthree with esp32sun.
 - In sdlemu's build matrix and smoke test since 2026-12-05 (`ci_build.sh --run sun`: built without
   warnings, the setup screen drawn). Left: a Mac build.
 - The debugger hook (sdlemu's emudbg) for the SPARC.
