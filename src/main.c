@@ -45,7 +45,7 @@ static const char *TAG = "main";
 #define RESERVE_MB  64
 
 static uint8_t *s_ram;
-static uint8_t s_fb_ram[SBUSFB_RAM_BYTES];  /* the framebuffer's memory and its lines' keys */
+static uint8_t s_fb_ram[SBUSFB_RAM_BYTES(SBUSFB_CG3_VRAM, 1)];   /* the framebuffer's memory, keys, palette */
 static sun4c_t *s_mach;
 static bool s_running;
 static uint32_t s_frame_rem;
@@ -933,12 +933,13 @@ static uint32_t line_key(int y)
 }
 
 /* ---- Setup screen choices: Model (the SPARCstation 1), Memory, the
- * framebuffer (none: a server, the console on ttya; the bwtwo, with the
- * keyboard and mouse) ---- */
+ * framebuffer (none: a server, the console on ttya; the bwtwo or the
+ * cgthree, with the keyboard and mouse) ---- */
 
 enum { CHOICE_MODEL, CHOICE_MEMORY, CHOICE_FB, CHOICES };
 
-static const char *const fb_names[] = { "None\nttya, no keyboard", "bwtwo\n1152 x 900 mono", "" };
+static const char *const fb_names[] = { "None\nttya, no keyboard", "bwtwo\n1152 x 900 mono",
+                                        "cgthree\n256 colours", "" };
 
 static int fb_get(void)
 {
@@ -947,7 +948,7 @@ static int fb_get(void)
 
 static void fb_set(int i)
 {
-    if (i >= SBUSFB_NONE && i <= SBUSFB_BWTWO) {
+    if (i >= SBUSFB_NONE && i <= SBUSFB_CGTHREE) {
         settings.fb = (uint8_t)i;
         settings_save();
     }
@@ -1033,8 +1034,10 @@ static void status(emu_json_t *j, int section)
         emu_json_row(j, "Screen", "No framebuffer (a server): the terminal on ttya, no keyboard or mouse");
     } else if (s_running) {
         const sun4c_t *mm = s_mach;
-        snprintf(text, sizeof(text), "bwtwo in SBus slot 3, 1152 x 900 mono, video %s; the screen shows %s "
-                 "<span class=\"dim\">(the keyboard types into it)</span>", sbusfb_video(&mm->fb) ? "on" : "off",
+        snprintf(text, sizeof(text), "%s in SBus slot 3, 1152 x 900 %s, video %s; the screen shows %s "
+                 "<span class=\"dim\">(the keyboard types into it)</span>",
+                 mm->fb.cfg.type == SBUSFB_CGTHREE ? "cgthree" : "bwtwo",
+                 mm->fb.cfg.type == SBUSFB_CGTHREE ? "in 256 colours" : "mono", sbusfb_video(&mm->fb) ? "on" : "off",
                  s_show_fb ? "the framebuffer" : "the terminal on ttya");
         emu_json_row(j, "Screen", text);
         static const char *const leds[] = { "Num Lock", "Compose", "Scroll Lock", "Caps Lock" };

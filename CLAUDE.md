@@ -63,8 +63,9 @@ df counts them) and "Free RAM" while SunOS runs (esp32sun's `sunos.h`:
 the kernel's freemem of physmem).
 
 The app (since 2026-12-05): the setup row Framebuffer (None: a server,
-the console on ttya; bwtwo, the default: esp32sun's SBus slot 3 card with
-its own FCode, the Type 4 keyboard and the mouse with it). The window shows
+the console on ttya; bwtwo, the default, or cgthree (256 colours): esp32sun's
+SBus slot 3 cards with their own FCode, the Type 4 keyboard and the mouse
+with them). The window shows
 the framebuffer once its video comes on (the PROM's console, SunOS's,
 SunView), else a terminal on ttya (esp32emu's `term`; the serial chip is
 esp32emu's `z8530` too, both through `sdlemu_add_cores()`). The keyboard
