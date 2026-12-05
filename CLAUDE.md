@@ -40,10 +40,13 @@ address 0, no linker: labels by branches, absolute addresses as numbers;
 `prom.h` has the conventions). The real PROM on the host:
 `make -C ../esp32sun/components/sun4c/host`, then `build/sun_host <PROM> [ms]` with
 `SUN_TRACE=<n>`, `SUN_TRACE_AT=<k>`, `SUN_RING=<n>`, `SUN_STOP=<pc>`,
-`SUN_STOP_ERROR`, `SUN_RAM_MB` (`host_main.c`). The PROM 2.9 runs linked
-at 0xFFE80000 (boot state's fetches find it at any address); ttya's output
-goes to the host runner's stdout, `SUN_TYPE='4500:n;9000:.version\r'`
-types (the PROM's command mode takes ~4.5 s to come up after `n`).
+`SUN_STOP_ERROR`, `SUN_RAM_MB`, `SUN_IO` (`host_main.c`). The PROM 2.9 runs
+linked at 0xFFE80000 (boot state's fetches find it at any address); ttya's
+output goes to the host runner's stdout. Since 2026-12-05 it passes its
+probes, prints its banner (~9 s) and boots from the network for ever (no
+network emulated): `SUN_TYPE='12500:\B;13000:n;21000:\r;22000:.version\r'`
+breaks into its monitor (`\B`, a break on ttya), asks for `ok` and types
+(the first line after `n` is lost: a blank one first).
 
 The app: the console's `T <text>` types into ttya (`\n` Return), `Y`
 shows what ttya printed (8 KB), each line also in the log as `ttya`. The
