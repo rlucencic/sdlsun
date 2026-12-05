@@ -62,15 +62,27 @@ status shows each disk's free space (the Sun label's UFS partitions, as
 df counts them) and "Free RAM" while SunOS runs (esp32sun's `sunos.h`:
 the kernel's freemem of physmem).
 
-The app: the window is a terminal on ttya (esp32emu's `term`; the serial
-chip is esp32emu's `z8530` too, both through `sdlemu_add_cores()`), the
-keyboard types into it, Pause sends a break. The console's `T <text>`
-types into ttya (`\n` Return), `Y` shows what ttya printed (8 KB), `B`
-sends a break, each line also in the log as `ttya`. The machine's cache
-RAMs are the glue's (`cfg.cache_ram`, `SUN4C_CACHE_RAM_BYTES`). The
-NVRAM is `~/sdlemu/sun/ss1-nvram.bin` (made with an ID PROM when missing:
-08:00:20 and three random bytes, a random serial), saved each second
-while changed.
+The app (since 2026-12-05): the setup row Framebuffer (None: a server,
+the console on ttya; bwtwo, the default: esp32sun's SBus slot 3 card with
+its own FCode, the Type 4 keyboard and the mouse with it). The window shows
+the framebuffer once its video comes on (the PROM's console, SunOS's,
+SunView), else a terminal on ttya (esp32emu's `term`; the serial chip is
+esp32emu's `z8530` too, both through `sdlemu_add_cores()`). The keyboard
+types into what's shown: the Type 4 by position (esp32sun's
+`sunkbd_from_hid()`; the arrows as its keypad R keys) or ttya; Pause is the
+abort either way (Stop-A, a break). The mouse (a click in the window grabs
+it) is the Sun mouse; SunOS's speed probe takes its first moves (esp32sun's
+hardware.md), then SunView's pointer follows. The console's `T <text>`
+types where the screen shows (`\n` Return), `B` is the abort, `M dx dy
+[buttons]` the mouse, `K <hex> 0|1` a key by HID usage, `Y` shows what ttya
+printed (8 KB), each ttya line also in the log as `ttya`. SunView: the
+image from esp32sun's `docs/sunos-install.md` ("SunView"), `boot disk`,
+root, `sunview` (checked headless 2026-12-05: the root menu, a new Shell
+Tool, typing; scratch data folder, console port 6411). The machine's cache
+RAMs and the framebuffer's memory are the glue's (`cfg.cache_ram`,
+`cfg.fb_ram`). The NVRAM is `~/sdlemu/sun/ss1-nvram.bin` (made with an ID
+PROM when missing: 08:00:20 and three random bytes, a random serial),
+saved each second while changed.
 
 ## Firmware and software (not in git)
 
