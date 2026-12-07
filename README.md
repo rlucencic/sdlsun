@@ -11,7 +11,9 @@
 The boot PROM 2.9 and SunOS 4.1.4 (installed from its CD) run on a bwtwo or cgthree framebuffer in
 SBus slot 3 (their FCode PROMs our own), with the Type 4 keyboard and the mouse: SunOS's console and
 SunView. Without the framebuffer (the setup's Framebuffer: None) the window is a terminal on the
-serial port ttya. SCSI disks, a CD-ROM and the floppy take images. The machine itself is
+serial port ttya. SCSI disks, a CD-ROM and the floppy take images. The Ethernet is on a NAT of the
+computer's own (no privileges needed): SunOS reaches this computer at 192.0.2.2 and the internet
+beyond, and `telnet localhost 2324` reaches SunOS. The machine itself is
 [esp32sun](../esp32sun)'s (the M5Stack Tab5's project, built here too): its
 [TODO.md](../esp32sun/TODO.md) has the roadmap.
 

@@ -37,6 +37,8 @@
 #include "settings.h"
 #include "sun4c.h"
 #include "term.h"
+#include "am7990.h"
+#include "usernet.h"
 
 static const char *TAG = "main";
 
@@ -818,6 +820,76 @@ static void machine_log(void *ctx, const char *text)
     EMU_LOGI("sun4c", "%s", text);
 }
 
+/* ---- The Ethernet on esp32emu's usernet (the Network row): 192.0.2.0/24,
+ * the gateway 192.0.2.2 this computer (its 127.0.0.1) and the way out, DNS
+ * at 192.0.2.3; this computer's ports forwarded to SunOS's (127.0.0.1
+ * only), by default 2324 to telnet (sdlsgi takes 2323), or as
+ * SDLSUN_FORWARDS lists them: <port>:<SunOS's port>[,...] ---- */
+
+static usernet_t *s_net;
+static usernet_config_t s_net_cfg;
+
+static void net_send(void *ctx, const uint8_t *frame, int len)
+{
+    (void)ctx;
+    if (s_net) {
+        usernet_from_guest(s_net, frame, len);
+    }
+}
+
+static void net_log(void *ctx, const char *text)
+{
+    (void)ctx;
+    EMU_LOGW(TAG, "%s", text);
+}
+
+static void net_stop(void)
+{
+    usernet_free(s_net);
+    s_net = NULL;
+}
+
+/* A new network for a new machine (its connections are the old one's) */
+static void net_start(void)
+{
+    net_stop();
+    usernet_config_t nc = { .loopback_only = true, .log = net_log };
+    const char *spec = getenv("SDLSUN_FORWARDS");
+    for (const char *p = spec ? spec : "2324:23"; p && *p && nc.nfwd < USERNET_FORWARDS;) {
+        unsigned h, g;
+        if (sscanf(p, "%u:%u", &h, &g) == 2 && h && h < 65536 && g && g < 65536) {
+            nc.fwd[nc.nfwd].host_port = (uint16_t)h;
+            nc.fwd[nc.nfwd++].guest_port = (uint16_t)g;
+        } else {
+            EMU_LOGW(TAG, "SDLSUN_FORWARDS: %s: not <port>:<SunOS's port>[,...]", p);
+            break;
+        }
+        p = strchr(p, ',');
+        p = p ? p + 1 : NULL;
+    }
+    s_net_cfg = nc;
+    s_net = usernet_new(&nc);
+    if (!s_net) {
+        EMU_LOGW(TAG, "no network: usernet couldn't start");
+    }
+}
+
+/* Each frame: the sockets, then the frames the LANCE has buffers for */
+static void net_poll(void)
+{
+    if (!s_net) {
+        return;
+    }
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    usernet_poll(s_net, (uint32_t)((uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u));
+    const uint8_t *f;
+    int n;
+    while ((n = usernet_peek(s_net, &f)) > 0 && sun4c_net_receive(s_mach, f, n) != AM7990_WIRE_BUSY) {
+        usernet_pop(s_net);
+    }
+}
+
 static bool start(void)
 {
     const sun4c_model_info_t *m = sun4c_model_info(settings.model);
@@ -854,6 +926,14 @@ static bool start(void)
     s_keyq_head = s_keyq_tail = 0;
     s_mouse_moved = false;
     pthread_mutex_unlock(&s_type_mutex);
+    if (settings.net) {
+        net_start();
+        if (s_net) {
+            cfg.net_send = net_send;
+        }
+    } else {
+        net_stop();
+    }
     sun4c_init(s_mach, &cfg);
     if (s_drive[DRIVE_FD].fd >= 0) {
         sun4c_floppy_insert(s_mach, &s_drive[DRIVE_FD].diskette);
@@ -882,6 +962,7 @@ static void run_frame(void)
     uint64_t clocks = (hz + s_frame_rem) / 66;
     s_frame_rem = (hz + s_frame_rem) % 66;
     type_drain();
+    net_poll();
     sun4c_run(s_mach, sparc_clk(&s_mach->cpu) + clocks);
     if (!s_show_fb && sbusfb_video(&s_mach->fb)) {
         s_show_fb = true;                       /* (the PROM's console on the framebuffer: the screen and the keys follow) */
@@ -936,7 +1017,22 @@ static uint32_t line_key(int y)
  * framebuffer (none: a server, the console on ttya; the bwtwo or the
  * cgthree, with the keyboard and mouse) ---- */
 
-enum { CHOICE_MODEL, CHOICE_MEMORY, CHOICE_FB, CHOICES };
+enum { CHOICE_MODEL, CHOICE_MEMORY, CHOICE_FB, CHOICE_NETWORK, CHOICES };
+
+static const char *const network_names[] = { "Off", "On\nNAT, telnet 2324", "" };
+
+static int network_get(void)
+{
+    return settings.net;
+}
+
+static void network_set(int i)
+{
+    if (i >= 0 && i <= 1 && i != settings.net) {
+        settings.net = (uint8_t)i;
+        settings_save();
+    }
+}
 
 static const char *const fb_names[] = { "None\nttya, no keyboard", "bwtwo\n1152 x 900 mono",
                                         "cgthree\n256 colours", "" };
@@ -1012,6 +1108,7 @@ static const emu_choice_t choices[CHOICES] = {
     { "Model", model_names, model_get, model_set, false },
     { "Memory", default_names, memory_get, memory_set, false },
     { "Framebuffer", fb_names, fb_get, fb_set, false },
+    { "Network", network_names, network_get, network_set, false },
 };
 
 /* ---- Status ---- */
@@ -1030,6 +1127,30 @@ static void status(emu_json_t *j, int section)
     snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB", m->name, m->sun_name, m->cpu,
              (unsigned)settings.ram_mb);
     emu_json_row(j, "System", text);
+    if (s_running && s_net) {
+        usernet_stats_t ns;
+        usernet_stats(s_net, &ns);
+        char nt[512];
+        int k = snprintf(nt, sizeof(nt), "NAT 192.0.2.0/24, gateway 192.0.2.2 (this computer); SunOS ");
+        if (ns.guest_seen) {
+            k += snprintf(nt + k, sizeof(nt) - (size_t)k, "%u.%u.%u.%u", (unsigned)(ns.guest_ip >> 24),
+                          (unsigned)((ns.guest_ip >> 16) & 255), (unsigned)((ns.guest_ip >> 8) & 255),
+                          (unsigned)(ns.guest_ip & 255));
+        } else {
+            k += snprintf(nt + k, sizeof(nt) - (size_t)k, "not seen yet");
+        }
+        k += snprintf(nt + k, sizeof(nt) - (size_t)k, "; %u TCP connections (%u so far), %u UDP flows; frames %u in, "
+                      "%u out", (unsigned)ns.tcp_open, (unsigned)ns.tcp_total, (unsigned)ns.udp_open,
+                      (unsigned)ns.frames_in, (unsigned)ns.frames_out);
+        for (int i = 0; i < s_net_cfg.nfwd && k < (int)sizeof(nt) - 40; i++) {
+            k += snprintf(nt + k, sizeof(nt) - (size_t)k, "%s127.0.0.1:%u &rarr; %u", i ? ", " : "; ",
+                          (unsigned)s_net_cfg.fwd[i].host_port, (unsigned)s_net_cfg.fwd[i].guest_port);
+        }
+        emu_json_row(j, "Network", nt);
+    } else if (s_running) {
+        emu_json_row(j, "Network", settings.net ? "On, but usernet couldn't start (the log says why)"
+                                                : "Off: nothing on the Ethernet's cable");
+    }
     if (settings.fb == SBUSFB_NONE) {
         emu_json_row(j, "Screen", "No framebuffer (a server): the terminal on ttya, no keyboard or mouse");
     } else if (s_running) {

@@ -62,6 +62,15 @@ status shows each disk's free space (the Sun label's UFS partitions, as
 df counts them) and "Free RAM" while SunOS runs (esp32sun's `sunos.h`:
 the kernel's freemem of physmem).
 
+The Network row (`net`: 0 off, 1 on, the default; 2026-12-07): the
+LANCE's cable on esp32emu's usernet, a NAT in user mode (192.0.2.0/24:
+the gateway 192.0.2.2 is this computer's 127.0.0.1 and the way out, DNS
+at 192.0.2.3, the default route announced by RIP); this computer's
+127.0.0.1:2324 goes to SunOS's telnet (sdlsgi takes 2323), or the ports
+`SDLSUN_FORWARDS=<port>:<SunOS's port>[,...]` lists. SunOS needs le0's
+address once (esp32sun's docs/sunos-install.md, "The network"); the web
+page's Network row shows SunOS's address as seen, connections, frames.
+
 The app (since 2026-12-05): the setup row Framebuffer (None: a server,
 the console on ttya; bwtwo, the default, or cgthree (256 colours): esp32sun's
 SBus slot 3 cards with their own FCode, the Type 4 keyboard and the mouse
