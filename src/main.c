@@ -841,6 +841,7 @@ static unsigned s_audio_rem;
 static int16_t s_audio_last;
 static unsigned s_audio_samples;                /* (the chip's, for the status) */
 static float s_dc_x, s_dc_y;                    /* the high-pass's last input and output */
+static sunkbd_voice_t s_kbd_voice;              /* the Type 4's beeper (its bell, its clicks) */
 
 static void audio_out(void *ctx, int16_t sample)
 {
@@ -863,14 +864,19 @@ static void audio_frame(void)
     }
     bool playing = have > 0;
     s_frame_audio_n = s_frame_audio_pos = 0;
+    int16_t raw[256];
     for (int i = 0; i < n; i++) {
         if (s_chipq_w != s_chipq_r) {
             s_audio_last = s_chipq[s_chipq_r++ % CHIPQ];
         } else if (!playing) {
             s_audio_last = 0;
         }
-        float y = (float)s_audio_last - s_dc_x + 0.996f * s_dc_y;   /* (y = x - x' + R y') */
-        s_dc_x = (float)s_audio_last;
+        raw[i] = s_audio_last;
+    }
+    sunkbd_sound(&s_mach->kbd, &s_kbd_voice, raw, n, SUN_AUDIO_HZ);     /* (the keyboard's own beeper) */
+    for (int i = 0; i < n; i++) {
+        float y = (float)raw[i] - s_dc_x + 0.996f * s_dc_y;     /* (y = x - x' + R y') */
+        s_dc_x = (float)raw[i];
         s_dc_y = y;
         s_frame_audio[s_frame_audio_n++] = (int16_t)(y > 32767.0f ? 32767 : y < -32768.0f ? -32768 : (int)y);
     }

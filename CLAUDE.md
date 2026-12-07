@@ -75,8 +75,9 @@ Sound (2026-12-07): esp32sun's Am79C30A sends a sample at 8 kHz while
 SunOS plays; each frame hands the runtime its share (121-122: the chip's,
 the last held over a short gap, silence when idle) through a ~5 Hz
 high-pass (the coupled analog output); `audio_hz` 8000, SDL resamples.
-The web page's Sound row: idle or playing, SunOS's output gain, speaker or
-headphones. Checked headless with SDL's disk driver: SunOS's tone from a
+The Type 4's beeper (its bell, its clicks: esp32sun's `sunkbd_sound()`)
+is mixed in. The web page's Sound row: idle or playing, SunOS's output
+gain, speaker or headphones. Checked headless with SDL's disk driver: SunOS's tone from a
 diskette comes out at its frequencies, whole (esp32sun's TODO, item 4).
 
 The app (since 2026-12-05): the setup row Framebuffer (None: a server,
