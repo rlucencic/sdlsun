@@ -71,6 +71,14 @@ at 192.0.2.3, the default route announced by RIP); this computer's
 address once (esp32sun's docs/sunos-install.md, "The network"); the web
 page's Network row shows SunOS's address as seen, connections, frames.
 
+Sound (2026-12-07): esp32sun's Am79C30A sends a sample at 8 kHz while
+SunOS plays; each frame hands the runtime its share (121-122: the chip's,
+the last held over a short gap, silence when idle) through a ~5 Hz
+high-pass (the coupled analog output); `audio_hz` 8000, SDL resamples.
+The web page's Sound row: idle or playing, SunOS's output gain, speaker or
+headphones. Checked headless with SDL's disk driver: SunOS's tone from a
+diskette comes out at its frequencies, whole (esp32sun's TODO, item 4).
+
 The app (since 2026-12-05): the setup row Framebuffer (None: a server,
 the console on ttya; bwtwo, the default, or cgthree (256 colours): esp32sun's
 SBus slot 3 cards with their own FCode, the Type 4 keyboard and the mouse

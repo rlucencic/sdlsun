@@ -21,6 +21,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <time.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -820,6 +821,71 @@ static void machine_log(void *ctx, const char *text)
     EMU_LOGI("sun4c", "%s", text);
 }
 
+/* ---- Sound: the audio chip's samples (esp32sun's am79c30.h), 8000 a
+ * second of the machine's time while SunOS plays. Each frame hands the
+ * runtime exactly the frame's share (121-122): what the chip made, the
+ * last sample held over a short gap, silence while nothing plays; a backlog
+ * over 64 samples is dropped (the latency stays a frame). Through a high-
+ * pass of ~5 Hz, as the SPARCstation's coupled analog output: the chip
+ * keeps sending its last byte when SunOS stops mid-wave (a close drops
+ * what's queued), a level the speakers mustn't get ---- */
+
+#define SUN_AUDIO_HZ    8000
+#define CHIPQ           2048
+
+static int16_t s_chipq[CHIPQ];
+static unsigned s_chipq_r, s_chipq_w;           /* (free-running: the count is w - r) */
+static int16_t s_frame_audio[256];
+static int s_frame_audio_n, s_frame_audio_pos;
+static unsigned s_audio_rem;
+static int16_t s_audio_last;
+static unsigned s_audio_samples;                /* (the chip's, for the status) */
+static float s_dc_x, s_dc_y;                    /* the high-pass's last input and output */
+
+static void audio_out(void *ctx, int16_t sample)
+{
+    (void)ctx;
+    if (s_chipq_w - s_chipq_r < CHIPQ) {
+        s_chipq[s_chipq_w++ % CHIPQ] = sample;
+    }
+    s_audio_samples++;
+}
+
+static void audio_frame(void)
+{
+    s_audio_rem += SUN_AUDIO_HZ;
+    int n = (int)(s_audio_rem / 66);
+    s_audio_rem %= 66;
+    unsigned have = s_chipq_w - s_chipq_r;
+    if (have > (unsigned)n + 64) {
+        s_chipq_r += have - (unsigned)n;                /* (a backlog: the oldest dropped) */
+        have = (unsigned)n;
+    }
+    bool playing = have > 0;
+    s_frame_audio_n = s_frame_audio_pos = 0;
+    for (int i = 0; i < n; i++) {
+        if (s_chipq_w != s_chipq_r) {
+            s_audio_last = s_chipq[s_chipq_r++ % CHIPQ];
+        } else if (!playing) {
+            s_audio_last = 0;
+        }
+        float y = (float)s_audio_last - s_dc_x + 0.996f * s_dc_y;   /* (y = x - x' + R y') */
+        s_dc_x = (float)s_audio_last;
+        s_dc_y = y;
+        s_frame_audio[s_frame_audio_n++] = (int16_t)(y > 32767.0f ? 32767 : y < -32768.0f ? -32768 : (int)y);
+    }
+}
+
+static int sun_audio_render(int16_t *dst, int frames)
+{
+    int n = s_frame_audio_n - s_frame_audio_pos;
+    n = n < frames ? n : frames;
+    for (int i = 0; i < n; i++) {
+        dst[2 * i] = dst[2 * i + 1] = s_frame_audio[s_frame_audio_pos++];
+    }
+    return n;
+}
+
 /* ---- The Ethernet on esp32emu's usernet (the Network row): 192.0.2.0/24,
  * the gateway 192.0.2.2 this computer (its 127.0.0.1) and the way out, DNS
  * at 192.0.2.3; this computer's ports forwarded to SunOS's (127.0.0.1
@@ -908,7 +974,9 @@ static bool start(void)
     static uint8_t cache_ram[SUN4C_CACHE_RAM_BYTES];
     sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .cache_ram = cache_ram, .log = machine_log,
                            .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time,
-                           .floppy_ejected = floppy_ejected, .fb_type = settings.fb, .fb_ram = s_fb_ram };
+                           .floppy_ejected = floppy_ejected, .fb_type = settings.fb, .fb_ram = s_fb_ram,
+                           .audio_out = audio_out };
+    s_chipq_r = s_chipq_w = 0;
     for (int d = 0; d < 3; d++) {
         cfg.scsi[s_target_id[d]] = &s_scsi[d];
     }
@@ -964,6 +1032,7 @@ static void run_frame(void)
     type_drain();
     net_poll();
     sun4c_run(s_mach, sparc_clk(&s_mach->cpu) + clocks);
+    audio_frame();
     if (!s_show_fb && sbusfb_video(&s_mach->fb)) {
         s_show_fb = true;                       /* (the PROM's console on the framebuffer: the screen and the keys follow) */
     }
@@ -1151,6 +1220,17 @@ static void status(emu_json_t *j, int section)
         emu_json_row(j, "Network", settings.net ? "On, but usernet couldn't start (the log says why)"
                                                 : "Off: nothing on the Ethernet's cable");
     }
+    if (s_running) {
+        const am79c30_t *au = &s_mach->audio;
+        bool on = au->next_frame != UINT64_MAX;
+        float g = (float)au->gain_q12 / 4096.0f;
+        char st[200];
+        snprintf(st, sizeof(st), "Am79C30A: %s, the output gain %+.1f dB <span class=\"dim\">(SunOS's volume)</span> to "
+                 "the %s; %u s of samples", on ? ((au->map[44] & 1) ? "8 kHz A-law" : "8 kHz mu-law") : "idle",
+                 g > 0.0f ? 20.0f * log10f(g) : -99.0f, (au->map[45] & 2) ? "speaker" : "headphones",
+                 (unsigned)(s_audio_samples / 8000));
+        emu_json_row(j, "Sound", st);
+    }
     if (settings.fb == SBUSFB_NONE) {
         emu_json_row(j, "Screen", "No framebuffer (a server): the terminal on ttya, no keyboard or mouse");
     } else if (s_running) {
@@ -1232,6 +1312,8 @@ static const emu_machine_t machine = {
     .typing = typing,
     .every_second = every_second,
     .shutdown = shutdown_,
+    .audio_hz = SUN_AUDIO_HZ,
+    .audio_render = sun_audio_render,
 };
 
 int main(int argc, char **argv)
