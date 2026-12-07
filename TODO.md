@@ -19,5 +19,10 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
   (SunView in colour, checked headless).
 - In sdlemu's build matrix and smoke test since 2026-12-05 (`ci_build.sh --run sun`: built without
   warnings, the setup screen drawn). Left: a Mac build.
+- Done 2026-12-07: the Network row (esp32emu's usernet). On the Pi 5 (aarch64, built with
+  `pi.sh`, run headless, the console through an SSH tunnel): SunOS 4.1.4 at 100% of real time,
+  le0 up at boot, ping 192.0.2.2 in 3-21 ms, the default route from RIP, nslookup through
+  dns.usernet, HTTP 200 from the internet by address, a telnet from the PC into SunOS through
+  the forward (root's shell in 0.7 s).
 - The debugger hook (sdlemu's emudbg) for the SPARC.
 - Windows: sdlemu builds on Linux and macOS only (WSL 2 meanwhile).
