@@ -7,7 +7,7 @@
 # and sparc, platform independent: the Tab5's project, which comes first by
 # the user's order), the runtime sdlemu's (../sdlemu), cloned side by side
 # with esp32emu (../esp32emu) as for every sdl* machine.
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 project(sdlsun C)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -37,6 +37,7 @@ target_include_directories(sdlsun PRIVATE
 # shared with esp32sgi
 sdlemu_add_cores(sdlsun z8530 term scsi diskspace usernet am7990)
 target_link_libraries(sdlsun PRIVATE sdlemu)
-target_compile_options(sdlsun PRIVATE -Wall -Wextra -Wno-unused-parameter)
+sdlemu_runtime_dlls(sdlsun)
+sdlemu_warnings(sdlsun)
 
 install(TARGETS sdlsun)

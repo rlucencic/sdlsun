@@ -18,7 +18,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
-#include <pthread.h>
+#include "emu/thread.h"
 #include <unistd.h>
 #include <time.h>
 #include <math.h>
@@ -63,10 +63,7 @@ static void reserve_memory(void)
 {
     settings_load();
     drives_reserve();
-    void *p = NULL;
-    if (posix_memalign(&p, 4096, (size_t)RESERVE_MB << 20) == 0) {
-        s_ram = p;
-    }
+    s_ram = SDL_aligned_alloc(4096, (size_t)RESERVE_MB << 20);     /* (never freed) */
     s_mach = calloc(1, sizeof(*s_mach));
     EMU_LOGI(TAG, "RAM %u MB %s", (unsigned)RESERVE_MB, s_ram ? "ok" : "MISSING");
 }
@@ -195,7 +192,7 @@ static char s_tty_line[256];
 static int s_tty_len;
 static char s_tty_ring[8192];
 static unsigned s_tty_pos;
-static pthread_mutex_t s_type_mutex = PTHREAD_MUTEX_INITIALIZER;
+static emu_mutex_t s_type_mutex = EMU_MUTEX_INIT;
 static char s_type_buf[4096];
 static unsigned s_type_head, s_type_tail;
 
@@ -223,11 +220,11 @@ static void serial_tx(void *ctx, int line, uint8_t byte)
 
 static void type_bytes(const uint8_t *bytes, int n)
 {
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     for (int i = 0; i < n && s_type_head - s_type_tail < sizeof(s_type_buf); i++) {
         s_type_buf[s_type_head++ % sizeof(s_type_buf)] = (char)bytes[i];
     }
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
 }
 
 static int s_break;                     /* the console's B, Pause: 2 asked, 1 held for a frame */
@@ -274,13 +271,13 @@ static void stop_a(void)
 /* The console's B, Pause: the abort where the keyboard types */
 static void abort_key(void)
 {
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     if (s_show_fb) {
         stop_a();
     } else {
         s_break = 2;
     }
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
 }
 
 /* The console's T: on the Type 4 (a US layout) or into ttya */
@@ -293,7 +290,7 @@ static void type_text(const char *text)
         }
         return;
     }
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     for (; *text; text++) {
         bool shift;
         int key = sunkbd_from_ascii(*text, &shift);
@@ -306,7 +303,7 @@ static void type_text(const char *text)
             key_queue(SUNKBD_SHIFT_L, false);
         }
     }
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
 }
 
 /* The keyboard (the host's): on the Type 4 by position, or
@@ -323,9 +320,9 @@ static void hid_key(uint8_t usage, bool pressed)
         return;
     }
     if (s_show_fb) {
-        pthread_mutex_lock(&s_type_mutex);
+        emu_mutex_lock(&s_type_mutex);
         key_queue(sunkbd_from_hid(usage), pressed);
-        pthread_mutex_unlock(&s_type_mutex);
+        emu_mutex_unlock(&s_type_mutex);
         return;
     }
     if (usage >= 0xE0 && usage <= 0xE7) {
@@ -344,17 +341,17 @@ static void hid_key(uint8_t usage, bool pressed)
  */
 static void hid_mouse(int dx, int dy, uint8_t buttons)
 {
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     s_mouse_dx += dx;
     s_mouse_dy += dy;
     s_mouse_buttons = buttons;
     s_mouse_moved = true;
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
 }
 
 static void type_drain(void)
 {
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     if (s_break) {                      /* a break on ttya: held one frame (~15 ms), the PROM's abort */
         sun4c_serial_break(s_mach, SUN4C_TTYA, s_break == 2);
         s_break--;
@@ -373,14 +370,14 @@ static void type_drain(void)
         s_mouse_dx = s_mouse_dy = 0;
         s_mouse_moved = false;
     }
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
 }
 
 static bool typing(void)
 {
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     bool busy = s_type_head != s_type_tail || s_keyq_head != s_keyq_tail;
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
     if (!busy && s_running) {
         const z8530_channel_t *c = &s_mach->scc[1].ch[Z8530_A], *k = &s_mach->scc[0].ch[Z8530_A];
         busy = c->rx_head != c->rx_tail || c->rx_n > 0 || k->rx_head != k->rx_tail;
@@ -486,9 +483,8 @@ static void drives_reserve(void)
 {
     for (int d = 0; d < DRIVES; d++) {
         s_drive[d].fd = -1;
-        void *p = NULL;
-        if (d != DRIVE_FD && posix_memalign(&p, 64, DISKCACHE_BYTES) == 0) {
-            s_drive[d].window = p;
+        if (d != DRIVE_FD) {
+            s_drive[d].window = SDL_aligned_alloc(64, DISKCACHE_BYTES);  /* (never freed) */
         }
     }
     scsi_drive_t cd;
@@ -995,11 +991,11 @@ static bool start(void)
         cfg.set_ram[i] = s_ram + ((size_t)i << 24);
     }
     term_init(&s_term, 1152, 900, 0xC618, 0x0000);
-    pthread_mutex_lock(&s_type_mutex);
+    emu_mutex_lock(&s_type_mutex);
     s_show_fb = false;
     s_keyq_head = s_keyq_tail = 0;
     s_mouse_moved = false;
-    pthread_mutex_unlock(&s_type_mutex);
+    emu_mutex_unlock(&s_type_mutex);
     if (settings.net) {
         net_start();
         if (s_net) {

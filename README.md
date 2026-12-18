@@ -1,7 +1,7 @@
 <h1 align="center">sdlsun</h1>
 
 <p align="center">
-  <b>Sun's SPARCstation 1 in an SDL 3 window on Linux or macOS</b> (under way).<br>
+  <b>Sun's SPARCstation 1 in an SDL 3 window on Linux, macOS or Windows</b> (under way).<br>
   A sun4c workstation from 1989: a 20 MHz SPARC, its MMU, SCSI, Ethernet and a framebuffer, on the
   sdlemu runtime of the esp32emu family's desktop emulators.
 </p>
@@ -21,7 +21,8 @@ mu-law) plays through the computer's speakers. The machine itself is
 ## Building
 
 The [sdlemu](https://github.com/rlucencic/sdlemu), [esp32emu](https://github.com/rlucencic/esp32emu)
-and esp32sun repositories cloned beside this one, SDL 3 (3.2 or later), libpng, CMake and Ninja:
+and esp32sun repositories cloned beside this one, SDL 3.4 or newer, CMake and Ninja (on Windows
+sdlemu's `tools\win_build.ps1 -Machines sun`, with Visual Studio's C compiler):
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
