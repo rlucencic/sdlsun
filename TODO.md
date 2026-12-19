@@ -26,6 +26,8 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
   le0 up at boot, ping 192.0.2.2 in 3-21 ms, the default route from RIP, nslookup through
   dns.usernet, HTTP 200 from the internet by address, a telnet from the PC into SunOS through
   the forward (root's shell in 0.7 s).
-- The debugger hook (sdlemu's emudbg) for the SPARC.
+- Done 2026-12-20: the debugger hook (sdlemu's emudbg) for the SPARC (`sparc_dbg.c`: 32-bit
+  addresses, PC/nPC/PSR/WIM/TBR/Y/g0-i7/clocks, disassembly, breakpoints, delay-slot-aware
+  `next`/`out`, RAM peek/poke through the MMU; checked live against PROM 2.9 over TCP).
 - Windows: built with Visual Studio's compiler (x64 and ARM64) and started without ROMs by
   sdlemu's build check since 2026-12-18; not yet run there by hand.
