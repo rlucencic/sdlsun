@@ -1067,8 +1067,7 @@ static void dbg_screen(int *w, int *h)
 }
 
 static emudbg_cpu_t s_dbg_cpu;
-static const emudbg_machine_t s_dbg_machine = {
-    .name = "Sun SPARCstation 1",
+static emudbg_machine_t s_dbg_machine = {
     .cpus = &s_dbg_cpu,
     .cpu_count = 1,
     .where = dbg_where,
@@ -1152,6 +1151,9 @@ static bool start(void)
                                 .core = s_is_sun4m ? &s_mach4m->cpu : &s_mach->cpu,
                                 .peek = dbg_peek, .poke = dbg_poke,
                                 .ctx = s_is_sun4m ? (void *)s_mach4m : (void *)s_mach };
+    static char dbg_name[48];
+    snprintf(dbg_name, sizeof(dbg_name), "Sun %s", model_display_name(settings.model));
+    s_dbg_machine.name = dbg_name;
     emudbg_set_machine(&s_dbg_machine);
 #endif
     EMU_LOGI(TAG, "%s, %u MB, boot PROM %s", mname, (unsigned)settings.ram_mb,
@@ -1456,7 +1458,7 @@ static void console_info(char *buf, size_t len)
 }
 
 static const emu_machine_t machine = {
-    .name = "Sun SPARCstation 1",
+    .name = "Sun SPARCstation",
     .short_name = "Sun",
     .view_width = 768,          /* 1152 x 900: its shape at 600 lines */
     .scale = EMU_SCALE_SMOOTH,

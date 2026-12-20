@@ -33,8 +33,10 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
   with SunOS 4.1.4) and SPARCstation 20 (`sun4m`, 512 KB `SS20-225.ROM`, 32/64/128 MB, `cgthree`
   default, `ss20-nvram.bin`, verified booting Solaris 2.6 5/98 Desktop SPARC CD-ROM to the
   graphical OpenWindows installer).
-- Left for SPARCstation 20 in sdlsun:
-  - Wire `sparc_dbg` (`emudbg`) for `SUN_MODEL_SS20`.
-  - Install Solaris 2.6 onto a virtual SCSI disk and verify `boot disk` + `usernet` (`le0`).
+- Done 2026-12-20 on macOS: SS20 debugger pause, registers, step and resume over TCP.
+  Fixed the debugger's model name on SS2 and SS20. The SS20 mouse now shares the
+  sun4c SCC speed detection and packet timing. Tested movement and a click in OpenWindows.
+  Installed Solaris 2.6 on SUN1.0G, verified CDE, le0 and a cold boot with no CD.
+  See README.md for the install steps.
 - Windows: built with Visual Studio's compiler (x64 and ARM64) and started without ROMs by
   sdlemu's build check since 2026-12-18; not yet run there by hand.

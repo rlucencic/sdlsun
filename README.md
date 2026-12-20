@@ -12,13 +12,28 @@
 The boot PROM 2.9 and SunOS 4.1.4 (installed from its CD) run on SPARCstation 1 and 2 with a bwtwo
 or cgthree framebuffer in SBus slot 3 (their FCode PROMs our own), Type 4 keyboard and mouse
 (SunOS's console and SunView). SPARCstation 20 (`sun4m`, OpenBoot 2.25) boots Solaris 2.6 from
-CD-ROM to the graphical OpenWindows installer on cgthree. Without a framebuffer (the setup's
+SCSI disk to the CDE desktop on cgthree. Without a framebuffer (the setup's
 Framebuffer: None) the window is a terminal on the serial port ttya. SCSI disks, a CD-ROM and the
 floppy take images. The Ethernet is on a NAT of the computer's own (no privileges needed): SunOS
 reaches this computer at 192.0.2.2 and the internet beyond, and `telnet localhost 2324` reaches
 SunOS. Sound: SunOS's /dev/audio (the Am79C30A's 8 kHz mu-law) plays through the computer's
 speakers. The machine itself is [esp32sun](../esp32sun)'s (the M5Stack Tab5's project, built here
 too): its [TODO.md](../esp32sun/TODO.md) has the roadmap.
+
+## Solaris 2.6 on the SPARCstation 20
+
+Tested with OpenBoot 2.25, 64 MB, cgthree and Solaris 2.6 5/98 Desktop SPARC.
+Attach a blank SUN1.0G image as sd0 (target 3) and the installer ISO as CD-ROM.
+Press Pause for OpenBoot and enter `boot cdrom - w` for text installation.
+The installer may exit with signal 11 on a disk with no label. At its shell run
+`format`, select the **blank** c0t3d0, accept the label, quit and run `suninstall`.
+The End User System Support cluster fits with automatic layout.
+
+With networking enabled, use host ss20, address 192.0.2.15, no name service
+and the default class C mask. After installation eject the ISO and use
+`boot disk`. In a CDE terminal, `df -k /` should show c0t3d0s0 and
+`ping 192.0.2.2` should report the gateway alive. Use `/usr/sbin/halt`
+and wait for the OpenBoot prompt before closing the emulator.
 
 ## Building
 
