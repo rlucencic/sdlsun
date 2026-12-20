@@ -37,6 +37,7 @@
 #include "sunos.h"
 #include "settings.h"
 #include "sun4c.h"
+#include "sun4m.h"
 #include "term.h"
 #include "am7990.h"
 #include "usernet.h"
@@ -47,17 +48,29 @@ static const char *TAG = "main";
 
 /* ---- Memory: the most a model takes, reserved once ---- */
 
-#define RESERVE_MB  64
+#define RESERVE_MB  128
 
 static uint8_t *s_ram;
 static uint8_t s_fb_ram[SBUSFB_RAM_BYTES(SBUSFB_CG3_VRAM, 1)];   /* the framebuffer's memory, keys, palette */
 static sun4c_t *s_mach;
+static sun4m_t *s_mach4m;
+static bool s_is_sun4m;
 static bool s_running;
 static uint32_t s_frame_rem;
 static uint8_t s_prom[512 * 1024];
 static size_t s_prom_size;
 static char s_prom_file[256];
 static const sun4c_prom_t *s_prom_known;
+
+static const char *model_display_name(int model)
+{
+    return model == SUN_MODEL_SS20 ? "SPARCstation 20" : sun4c_model_info(model)->name;
+}
+
+static uint32_t model_prom_bytes(int model)
+{
+    return model == SUN_MODEL_SS20 ? SUN4M_PROM_BYTES : sun4c_model_info(model)->prom_bytes;
+}
 
 static void drives_reserve(void);
 
@@ -67,6 +80,7 @@ static void reserve_memory(void)
     drives_reserve();
     s_ram = SDL_aligned_alloc(4096, (size_t)RESERVE_MB << 20);     /* (never freed) */
     s_mach = calloc(1, sizeof(*s_mach));
+    s_mach4m = calloc(1, sizeof(*s_mach4m));
     EMU_LOGI(TAG, "RAM %u MB %s", (unsigned)RESERVE_MB, s_ram ? "ok" : "MISSING");
 }
 
@@ -81,17 +95,22 @@ static void storage(bool sd_card)
  * file there of the PROM's size with SPARC code at its start; a dump in
  * sun4c.c's table says its version.
  */
-static const char *const s_prom_names[] = { "ss1v29.rom", "ss1v29.bin", "ss1.rom", NULL };
+static const char *const s_prom_names[] = { "ss1v29.rom", "ss1v29.bin", "ss1.rom", "ss20-225.rom", "ss20.rom", NULL };
 
-static bool load_prom(sun4c_model_t model)
+static bool prom_plausible_for(int model, const uint8_t *img, size_t n)
 {
-    const sun4c_model_info_t *m = sun4c_model_info(model);
+    return model == SUN_MODEL_SS20 ? sun4m_prom_plausible(img, n) : sun4c_prom_plausible(model, img, n);
+}
+
+static bool load_prom(int model)
+{
+    uint32_t want_bytes = model_prom_bytes(model);
     s_prom_size = 0;
     s_prom_known = NULL;
     s_prom_file[0] = 0;
     for (int i = 0; s_prom_names[i]; i++) {
         long n = emu_rom_read(s_prom_names[i], s_prom, sizeof(s_prom));
-        if (n > 0 && sun4c_prom_plausible(model, s_prom, (size_t)n)) {
+        if (n > 0 && prom_plausible_for(model, s_prom, (size_t)n)) {
             /* (the name as found: given, or in capitals as from a FAT card) */
             char path[1024];
             struct stat st;
@@ -113,11 +132,11 @@ static bool load_prom(sun4c_model_t model)
         struct stat st;
         snprintf(path, sizeof(path), "%s/%s", emu_rom_dir(), e->d_name);
         if (e->d_name[0] == '.' || stat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
-            (uint64_t)st.st_size != m->prom_bytes) {
+            (uint64_t)st.st_size != want_bytes) {
             continue;
         }
         long n = emu_rom_read(e->d_name, s_prom, sizeof(s_prom));
-        if (n > 0 && sun4c_prom_plausible(model, s_prom, (size_t)n)) {
+        if (n > 0 && prom_plausible_for(model, s_prom, (size_t)n)) {
             s_prom_size = (size_t)n;
             snprintf(s_prom_file, sizeof(s_prom_file), "%s", e->d_name);
             break;
@@ -127,9 +146,9 @@ static bool load_prom(sun4c_model_t model)
         closedir(d);
     }
     if (s_prom_size) {
-        s_prom_known = sun4c_prom_identify(s_prom, s_prom_size);
+        s_prom_known = model == SUN_MODEL_SS20 ? NULL : sun4c_prom_identify(s_prom, s_prom_size);
         EMU_LOGI(TAG, "boot PROM %s: %u KB, %s", s_prom_file, (unsigned)(s_prom_size >> 10),
-                 s_prom_known ? s_prom_known->version : "a dump not known");
+                 s_prom_known ? s_prom_known->version : (model == SUN_MODEL_SS20 ? "2.25" : "a dump not known"));
     }
     return s_prom_size != 0;
 }
@@ -137,15 +156,18 @@ static bool load_prom(sun4c_model_t model)
 /* ---- The NVRAM: <data>/sun/<model>-nvram.bin, a new one (with an ID
  * PROM: a random Ethernet address and serial number) when there's none ---- */
 
-static uint8_t s_nvram[2048];
+static uint8_t s_nvram[SUN4M_NVRAM_BYTES];
+static size_t s_nvram_len;
 static char s_nvram_path[1024];
 
 static void nvram_load(void)
 {
-    snprintf(s_nvram_path, sizeof(s_nvram_path), "%s/sun/%s-nvram.bin", emu_data_dir(),
-             settings.model == SUN4C_SS2 ? "ss2" : "ss1");
+    const char *prefix = settings.model == SUN_MODEL_SS20 ? "ss20" :
+                         (settings.model == SUN4C_SS2 ? "ss2" : "ss1");
+    s_nvram_len = settings.model == SUN_MODEL_SS20 ? SUN4M_NVRAM_BYTES : 2048u;
+    snprintf(s_nvram_path, sizeof(s_nvram_path), "%s/sun/%s-nvram.bin", emu_data_dir(), prefix);
     FILE *f = fopen(s_nvram_path, "rb");
-    if (f && fread(s_nvram, 1, sizeof(s_nvram), f) == sizeof(s_nvram)) {
+    if (f && fread(s_nvram, 1, s_nvram_len, f) == s_nvram_len) {
         fclose(f);
         return;
     }
@@ -162,19 +184,35 @@ static void nvram_load(void)
         fclose(u);
     }
     const uint8_t ether[6] = { 0x08, 0x00, 0x20, r[0], r[1], r[2] };
-    sun4c_nvram_new(s_nvram, settings.model, ether, (uint32_t)time(NULL), (uint32_t)(r[3] << 16 | r[4] << 8 | r[5]));
+    uint32_t serial = (uint32_t)(r[3] << 16 | r[4] << 8 | r[5]);
+    if (settings.model == SUN_MODEL_SS20) {
+        sun4m_nvram_new(s_nvram, ether, (uint32_t)time(NULL), serial);
+    } else {
+        sun4c_nvram_new(s_nvram, settings.model, ether, (uint32_t)time(NULL), serial);
+    }
+    uint8_t idtype = settings.model == SUN_MODEL_SS20 ? SUN4M_IDPROM_SS20 : sun4c_model_info(settings.model)->idprom_type;
     EMU_LOGI(TAG, "a new NVRAM: Ethernet 08:00:20:%02x:%02x:%02x, host ID %02x%02x%02x%02x", r[0], r[1], r[2],
-             sun4c_model_info(settings.model)->idprom_type, r[3], r[4], r[5]);
+             idtype, r[3], r[4], r[5]);
 }
 
 static void nvram_save(void)
 {
-    if (!s_running || !s_mach->nvram.dirty || !s_nvram_path[0]) {
+    if (!s_running || !s_nvram_path[0]) {
         return;
     }
-    s_mach->nvram.dirty = false;
+    if (s_is_sun4m) {
+        if (!s_mach4m->nvram_dirty) {
+            return;
+        }
+        s_mach4m->nvram_dirty = false;
+    } else {
+        if (!s_mach->nvram.dirty) {
+            return;
+        }
+        s_mach->nvram.dirty = false;
+    }
     FILE *f = fopen(s_nvram_path, "wb");
-    if (!f || fwrite(s_nvram, 1, sizeof(s_nvram), f) != sizeof(s_nvram)) {
+    if (!f || fwrite(s_nvram, 1, s_nvram_len, f) != s_nvram_len) {
         EMU_LOGW(TAG, "can't write %s", s_nvram_path);
     }
     if (f) {
@@ -356,20 +394,34 @@ static void type_drain(void)
 {
     emu_mutex_lock(&s_type_mutex);
     if (s_break) {                      /* a break on ttya: held one frame (~15 ms), the PROM's abort */
-        sun4c_serial_break(s_mach, SUN4C_TTYA, s_break == 2);
+        if (s_is_sun4m) {
+            sun4m_serial_break(s_mach4m, SUN4M_TTYA, s_break == 2);
+        } else {
+            sun4c_serial_break(s_mach, SUN4C_TTYA, s_break == 2);
+        }
         s_break--;
     }
     while (s_type_tail != s_type_head &&
-           sun4c_serial_input(s_mach, SUN4C_TTYA, (uint8_t)s_type_buf[s_type_tail % sizeof(s_type_buf)])) {
+           (s_is_sun4m
+                ? sun4m_serial_input(s_mach4m, SUN4M_TTYA, (uint8_t)s_type_buf[s_type_tail % sizeof(s_type_buf)])
+                : sun4c_serial_input(s_mach, SUN4C_TTYA, (uint8_t)s_type_buf[s_type_tail % sizeof(s_type_buf)]))) {
         s_type_tail++;
     }
-    const z8530_channel_t *kc = &s_mach->scc[0].ch[Z8530_A];
+    const z8530_channel_t *kc = s_is_sun4m ? &s_mach4m->scc[0].ch[Z8530_A] : &s_mach->scc[0].ch[Z8530_A];
     while (s_keyq_tail != s_keyq_head && kc->rx_head - kc->rx_tail < 32) {
         key_event_t e = s_keyq[s_keyq_tail++ % KEYQ];
-        sun4c_key(s_mach, e.key, e.down);
+        if (s_is_sun4m) {
+            sun4m_key(s_mach4m, e.key, e.down);
+        } else {
+            sun4c_key(s_mach, e.key, e.down);
+        }
     }
     if (s_mouse_moved) {
-        sun4c_mouse(s_mach, s_mouse_dx, s_mouse_dy, s_mouse_buttons);
+        if (s_is_sun4m) {
+            sun4m_mouse(s_mach4m, s_mouse_dx, s_mouse_dy, s_mouse_buttons);
+        } else {
+            sun4c_mouse(s_mach, s_mouse_dx, s_mouse_dy, s_mouse_buttons);
+        }
         s_mouse_dx = s_mouse_dy = 0;
         s_mouse_moved = false;
     }
@@ -382,7 +434,8 @@ static bool typing(void)
     bool busy = s_type_head != s_type_tail || s_keyq_head != s_keyq_tail;
     emu_mutex_unlock(&s_type_mutex);
     if (!busy && s_running) {
-        const z8530_channel_t *c = &s_mach->scc[1].ch[Z8530_A], *k = &s_mach->scc[0].ch[Z8530_A];
+        const z8530_channel_t *c = s_is_sun4m ? &s_mach4m->scc[1].ch[Z8530_A] : &s_mach->scc[1].ch[Z8530_A];
+        const z8530_channel_t *k = s_is_sun4m ? &s_mach4m->scc[0].ch[Z8530_A] : &s_mach->scc[0].ch[Z8530_A];
         busy = c->rx_head != c->rx_tail || c->rx_n > 0 || k->rx_head != k->rx_tail;
     }
     return busy;
@@ -565,7 +618,7 @@ static void drive_eject(int drive)
         return;
     }
     if (drive == DRIVE_FD) {
-        if (s_running) {
+        if (s_running && !s_is_sun4m) {
             sun4c_floppy_insert(s_mach, NULL);
         }
     } else if (drive == DRIVE_CD) {
@@ -610,7 +663,7 @@ static bool drive_insert(int drive, const char *path)
         d->diskette.write = floppy_write;
         d->diskette.ctx = d;
         d->diskette.write_protected = ro;
-        if (s_running) {
+        if (s_running && !s_is_sun4m) {
             sun4c_floppy_insert(s_mach, &d->diskette);
         }
         drive_count_space(drive);
@@ -719,6 +772,10 @@ static volatile uint32_t s_sunos_free_kb, s_sunos_total_kb;
 
 static void sunos_poll(void)
 {
+    if (s_is_sun4m) {
+        s_sunos_up = false;
+        return;
+    }
     if (s_mach->resets != s_kernel_resets) {    /* (rebooted: another kernel, perhaps) */
         s_kernel_resets = s_mach->resets;
         s_kernel_tried = false;
@@ -873,7 +930,7 @@ static void audio_frame(void)
         }
         raw[i] = s_audio_last;
     }
-    sunkbd_sound(&s_mach->kbd, &s_kbd_voice, raw, n, SUN_AUDIO_HZ);     /* (the keyboard's own beeper) */
+    sunkbd_sound(s_is_sun4m ? &s_mach4m->kbd : &s_mach->kbd, &s_kbd_voice, raw, n, SUN_AUDIO_HZ);     /* (the keyboard's own beeper) */
     for (int i = 0; i < n; i++) {
         float y = (float)raw[i] - s_dc_x + 0.996f * s_dc_y;     /* (y = x - x' + R y') */
         s_dc_x = (float)raw[i];
@@ -957,7 +1014,8 @@ static void net_poll(void)
     usernet_poll(s_net, (uint32_t)((uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u));
     const uint8_t *f;
     int n;
-    while ((n = usernet_peek(s_net, &f)) > 0 && sun4c_net_receive(s_mach, f, n) != AM7990_WIRE_BUSY) {
+    while ((n = usernet_peek(s_net, &f)) > 0 &&
+           (s_is_sun4m ? sun4m_net_receive(s_mach4m, f, n) : sun4c_net_receive(s_mach, f, n)) != AM7990_WIRE_BUSY) {
         usernet_pop(s_net);
     }
 }
@@ -967,25 +1025,38 @@ static void render_line(int y, uint16_t *dst);
 #if EMUDBG_ENABLED
 static uint8_t dbg_peek(void *ctx, uint32_t addr)
 {
-    int b = sun4c_peek(ctx, addr, true);
+    int b = s_is_sun4m ? sun4m_peek(ctx, addr, true) : sun4c_peek(ctx, addr, true);
     return b >= 0 ? (uint8_t)b : 0xFF;
 }
 
 static void dbg_poke(void *ctx, uint32_t addr, uint8_t v)
 {
-    sun4c_poke(ctx, addr, v);
+    if (s_is_sun4m) {
+        sun4m_poke(ctx, addr, true, v);
+    } else {
+        sun4c_poke(ctx, addr, v);
+    }
 }
 
 static void dbg_where(char *buf, size_t len)
 {
-    snprintf(buf, len, "clk %llu, %s", (unsigned long long)sparc_clk(&s_mach->cpu),
-             (s_mach->sysen & 0x80) ? "MMU" : "boot");
+    if (s_is_sun4m) {
+        snprintf(buf, len, "clk %llu, %s", (unsigned long long)sparc_clk(&s_mach4m->cpu),
+                 (s_mach4m->mmu.cr & SRMMU_CR_E) ? "SRMMU" : "boot");
+    } else {
+        snprintf(buf, len, "clk %llu, %s", (unsigned long long)sparc_clk(&s_mach->cpu),
+                 (s_mach->sysen & 0x80) ? "MMU" : "boot");
+    }
 }
 
 static void dbg_reset(void)
 {
     if (s_running) {
-        sun4c_reset(s_mach, SUN4C_RESET_POWER);
+        if (s_is_sun4m) {
+            sun4m_reset(s_mach4m);
+        } else {
+            sun4c_reset(s_mach, SUN4C_RESET_POWER);
+        }
     }
 }
 
@@ -1010,36 +1081,22 @@ static const emudbg_machine_t s_dbg_machine = {
 
 static bool start(void)
 {
-    const sun4c_model_info_t *m = sun4c_model_info(settings.model);
+    const char *mname = model_display_name(settings.model);
+    uint32_t pbytes = model_prom_bytes(settings.model);
     static char msg[512];
-    if (!s_ram || !s_mach) {
+    if (!s_ram || !s_mach || !s_mach4m) {
         emu_set_message("Not enough memory for the workstation.");
         return false;
     }
     if (!load_prom(settings.model)) {
         snprintf(msg, sizeof(msg), "No %s boot PROM (%u KB) in %s: see the README for where to find one.",
-                 m->name, (unsigned)(m->prom_bytes >> 10), emu_rom_dir());
+                 mname, (unsigned)(pbytes >> 10), emu_rom_dir());
         emu_set_message(msg);
         return false;
     }
     nvram_load();
-    static uint8_t cache_ram[SUN4C_CACHE_RAM_BYTES];
-    sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .cache_ram = cache_ram, .log = machine_log,
-                           .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time,
-                           .floppy_ejected = floppy_ejected, .fb_type = settings.fb, .fb_ram = s_fb_ram,
-                           .audio_out = audio_out };
+    s_is_sun4m = (settings.model == SUN_MODEL_SS20);
     s_chipq_r = s_chipq_w = 0;
-    for (int d = 0; d < 3; d++) {
-        cfg.scsi[s_target_id[d]] = &s_scsi[d];
-    }
-    if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
-        emu_set_message("No such memory on this model.");
-        return false;
-    }
-    memset(s_ram, 0, SUN4C_RAM_BYTES);
-    for (int i = 0; i < 4; i++) {
-        cfg.set_ram[i] = s_ram + ((size_t)i << 24);
-    }
     term_init(&s_term, 1152, 900, 0xC618, 0x0000);
     emu_mutex_lock(&s_type_mutex);
     s_show_fb = false;
@@ -1048,32 +1105,68 @@ static bool start(void)
     emu_mutex_unlock(&s_type_mutex);
     if (settings.net) {
         net_start();
-        if (s_net) {
-            cfg.net_send = net_send;
-        }
     } else {
         net_stop();
     }
-    sun4c_init(s_mach, &cfg);
-    if (s_drive[DRIVE_FD].fd >= 0) {
-        sun4c_floppy_insert(s_mach, &s_drive[DRIVE_FD].diskette);
+
+    if (s_is_sun4m) {
+        uint32_t ram_bytes = (uint32_t)settings.ram_mb << 20;
+        memset(s_ram, 0, ram_bytes);
+        sun4m_config_t cfg = { .ram = s_ram, .ram_bytes = ram_bytes, .prom = s_prom, .nvram = s_nvram,
+                               .time_now = host_time, .log = machine_log, .serial_tx = serial_tx,
+                               .fb_type = settings.fb, .fb_ram = s_fb_ram,
+                               .net_send = (settings.net && s_net) ? net_send : NULL };
+        for (int d = 0; d < 3; d++) {
+            cfg.scsi[s_target_id[d]] = &s_scsi[d];
+        }
+        sun4m_init(s_mach4m, &cfg);
+        /* Keep Type 4 keyboard present so SS20 OpenBoot skips manufacturing POST even when headless */
+        s_mach4m->kbd_present = true;
+    } else {
+        static uint8_t cache_ram[SUN4C_CACHE_RAM_BYTES];
+        sun4c_config_t cfg = { .model = settings.model, .prom = s_prom, .cache_ram = cache_ram, .log = machine_log,
+                               .serial_tx = serial_tx, .nvram = s_nvram, .time_now = host_time,
+                               .floppy_ejected = floppy_ejected, .fb_type = settings.fb, .fb_ram = s_fb_ram,
+                               .audio_out = audio_out,
+                               .net_send = (settings.net && s_net) ? net_send : NULL };
+        for (int d = 0; d < 3; d++) {
+            cfg.scsi[s_target_id[d]] = &s_scsi[d];
+        }
+        if (!sun4c_memory_sets(settings.ram_mb, cfg.set_mb)) {
+            emu_set_message("No such memory on this model.");
+            return false;
+        }
+        memset(s_ram, 0, SUN4C_RAM_BYTES);
+        for (int i = 0; i < 4; i++) {
+            cfg.set_ram[i] = s_ram + ((size_t)i << 24);
+        }
+        sun4c_init(s_mach, &cfg);
+        if (s_drive[DRIVE_FD].fd >= 0) {
+            sun4c_floppy_insert(s_mach, &s_drive[DRIVE_FD].diskette);
+        }
     }
     s_frame_rem = 0;
     s_running = true;
 #if EMUDBG_ENABLED
-    s_dbg_cpu = (emudbg_cpu_t){ .name = "SPARC", .arch = &emudbg_arch_sparc, .core = &s_mach->cpu,
-                                .peek = dbg_peek, .poke = dbg_poke, .ctx = s_mach };
+    s_dbg_cpu = (emudbg_cpu_t){ .name = "SPARC", .arch = &emudbg_arch_sparc,
+                                .core = s_is_sun4m ? &s_mach4m->cpu : &s_mach->cpu,
+                                .peek = dbg_peek, .poke = dbg_poke,
+                                .ctx = s_is_sun4m ? (void *)s_mach4m : (void *)s_mach };
     emudbg_set_machine(&s_dbg_machine);
 #endif
-    EMU_LOGI(TAG, "%s, %u MB, boot PROM %s", m->name, (unsigned)settings.ram_mb,
-             s_prom_known ? s_prom_known->version : "not a known dump");
+    EMU_LOGI(TAG, "%s, %u MB, boot PROM %s", mname, (unsigned)settings.ram_mb,
+             s_prom_known ? s_prom_known->version : (s_is_sun4m ? "2.25" : "not a known dump"));
     return true;
 }
 
 static void reset(void)
 {
     if (s_running) {
-        sun4c_reset(s_mach, SUN4C_RESET_SOFTWARE);
+        if (s_is_sun4m) {
+            sun4m_reset(s_mach4m);
+        } else {
+            sun4c_reset(s_mach, SUN4C_RESET_SOFTWARE);
+        }
     }
 }
 
@@ -1083,16 +1176,23 @@ static void run_frame(void)
     if (!s_running) {
         return;
     }
-    uint32_t hz = s_mach->info->cpu_hz;
-    uint64_t clocks = (hz + s_frame_rem) / 66;
+    uint32_t hz = s_is_sun4m ? SUN4M_CPU_HZ : s_mach->info->cpu_hz;
+    uint32_t clocks = (hz + s_frame_rem) / 66;
     s_frame_rem = (hz + s_frame_rem) % 66;
     type_drain();
     net_poll();
-    sun4c_run(s_mach, sparc_clk(&s_mach->cpu) + clocks);
-    audio_frame();
-    if (!s_show_fb && sbusfb_video(&s_mach->fb)) {
-        s_show_fb = true;                       /* (the PROM's console on the framebuffer: the screen and the keys follow) */
+    if (s_is_sun4m) {
+        sun4m_run(s_mach4m, clocks);
+        if (!s_show_fb && sbusfb_video(&s_mach4m->fb)) {
+            s_show_fb = true;
+        }
+    } else {
+        sun4c_run(s_mach, sparc_clk(&s_mach->cpu) + clocks);
+        if (!s_show_fb && sbusfb_video(&s_mach->fb)) {
+            s_show_fb = true;
+        }
     }
+    audio_frame();
     static int frames;
     if (++frames >= 66) {                       /* (a second: written sectors to the image) */
         frames = 0;
@@ -1119,13 +1219,14 @@ static void screen_mode(emu_screen_t *mode)
 
 static uint32_t screen_signature(void)
 {
-    return s_show_fb ? sbusfb_signature(&s_mach->fb) ^ 0x80000000u : term_signature(&s_term);
+    sbusfb_t *fb = s_is_sun4m ? &s_mach4m->fb : &s_mach->fb;
+    return s_show_fb ? sbusfb_signature(fb) ^ 0x80000000u : term_signature(&s_term);
 }
 
 static void render_line(int y, uint16_t *dst)
 {
     if (s_show_fb) {
-        sbusfb_render_line(&s_mach->fb, y, dst);
+        sbusfb_render_line(s_is_sun4m ? &s_mach4m->fb : &s_mach->fb, y, dst);
     } else {
         term_render_line(&s_term, y, dst);
     }
@@ -1136,7 +1237,8 @@ static void render_line(int y, uint16_t *dst)
  */
 static uint32_t line_key(int y)
 {
-    return s_show_fb ? sbusfb_line_key(&s_mach->fb, y) ^ 0x80000000u : term_signature(&s_term);
+    sbusfb_t *fb = s_is_sun4m ? &s_mach4m->fb : &s_mach->fb;
+    return s_show_fb ? sbusfb_line_key(fb, y) ^ 0x80000000u : term_signature(&s_term);
 }
 
 /* ---- Setup screen choices: Model (the SPARCstation 1), Memory, the
@@ -1176,7 +1278,7 @@ static void fb_set(int i)
     }
 }
 
-static const char *const model_names[] = { "SPARCstation 1", "SPARCstation 2", "" };
+static const char *const model_names[] = { "SPARCstation 1", "SPARCstation 2", "SPARCstation 20", "" };
 static const char *const default_names[] = { "-", "" };
 
 static int model_get(void)
@@ -1186,7 +1288,7 @@ static int model_get(void)
 
 static void model_set(int i)
 {
-    if (i >= 0 && i < SUN4C_MODELS && i != settings.model) {
+    if (i >= 0 && i < SUN_MODELS && i != settings.model) {
         settings_defaults(i);
         settings_save();
     }
@@ -1248,10 +1350,15 @@ static void status(emu_json_t *j, int section)
     if (section != EMU_STATUS_ROWS) {
         return;
     }
-    const sun4c_model_info_t *m = sun4c_model_info(settings.model);
     char text[320];
-    snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB", m->name, m->sun_name, m->cpu,
-             (unsigned)settings.ram_mb);
+    if (settings.model == SUN_MODEL_SS20) {
+        snprintf(text, sizeof(text), "SPARCstation 20 (sun4m): TI TMS390Z50 SuperSPARC at 50 MHz, %u MB",
+                 (unsigned)settings.ram_mb);
+    } else {
+        const sun4c_model_info_t *m = sun4c_model_info(settings.model);
+        snprintf(text, sizeof(text), "%s (%s, sun4c): a %s, %u MB", m->name, m->sun_name, m->cpu,
+                 (unsigned)settings.ram_mb);
+    }
     emu_json_row(j, "System", text);
     if (s_running && s_net) {
         usernet_stats_t ns;
@@ -1277,7 +1384,7 @@ static void status(emu_json_t *j, int section)
         emu_json_row(j, "Network", settings.net ? "On, but usernet couldn't start (the log says why)"
                                                 : "Off: nothing on the Ethernet's cable");
     }
-    if (s_running) {
+    if (s_running && !s_is_sun4m) {
         const am79c30_t *au = &s_mach->audio;
         bool on = au->next_frame != UINT64_MAX;
         float g = (float)au->gain_q12 / 4096.0f;
@@ -1291,33 +1398,38 @@ static void status(emu_json_t *j, int section)
     if (settings.fb == SBUSFB_NONE) {
         emu_json_row(j, "Screen", "No framebuffer (a server): the terminal on ttya, no keyboard or mouse");
     } else if (s_running) {
-        const sun4c_t *mm = s_mach;
+        const sbusfb_t *fb = s_is_sun4m ? &s_mach4m->fb : &s_mach->fb;
+        const sunkbd_t *kbd = s_is_sun4m ? &s_mach4m->kbd : &s_mach->kbd;
+        const sunmouse_t *ms = s_is_sun4m ? &s_mach4m->mouse : &s_mach->mouse;
+        const z8530_t *scc0 = s_is_sun4m ? &s_mach4m->scc[0] : &s_mach->scc[0];
         snprintf(text, sizeof(text), "%s in SBus slot 3, 1152 x 900 %s, video %s; the screen shows %s "
                  "<span class=\"dim\">(the keyboard types into it)</span>",
-                 mm->fb.cfg.type == SBUSFB_CGTHREE ? "cgthree" : "bwtwo",
-                 mm->fb.cfg.type == SBUSFB_CGTHREE ? "in 256 colours" : "mono", sbusfb_video(&mm->fb) ? "on" : "off",
+                 fb->cfg.type == SBUSFB_CGTHREE ? "cgthree" : "bwtwo",
+                 fb->cfg.type == SBUSFB_CGTHREE ? "in 256 colours" : "mono", sbusfb_video(fb) ? "on" : "off",
                  s_show_fb ? "the framebuffer" : "the terminal on ttya");
         emu_json_row(j, "Screen", text);
         static const char *const leds[] = { "Num Lock", "Compose", "Scroll Lock", "Caps Lock" };
         char lit[64] = "";
         for (int i = 0; i < 4; i++) {
-            if (mm->kbd.leds & (1u << i)) {
+            if (kbd->leds & (1u << i)) {
                 snprintf(lit + strlen(lit), sizeof(lit) - strlen(lit), "%s%s", lit[0] ? ", " : "", leds[i]);
             }
         }
         snprintf(text, sizeof(text), "Type 4 (US), %s; LEDs: %s; %u bytes from the machine "
                  "<span class=\"dim\">(Pause: Stop-A)</span>",
-                 mm->kbd.commands ? "in use" : "not reset yet", lit[0] ? lit : "none", (unsigned)mm->kbd.commands);
+                 kbd->commands ? "in use" : "not reset yet", lit[0] ? lit : "none", (unsigned)kbd->commands);
         emu_json_row(j, "Keyboard", text);
         snprintf(text, sizeof(text), "Mouse Systems, 3 buttons: %s, %u packets sent",
-                 (mm->scc[0].ch[Z8530_B].wr[3] & 1) ? "listened to" : "nobody listening", (unsigned)mm->mouse.packets);
+                 (scc0->ch[Z8530_B].wr[3] & 1) ? "listened to" : "nobody listening", (unsigned)ms->packets);
         emu_json_row(j, "Mouse", text);
     }
     if (s_running) {
-        const sparc_t *c = &s_mach->cpu;
+        const sparc_t *c = s_is_sun4m ? &s_mach4m->cpu : &s_mach->cpu;
+        bool mmu_on = s_is_sun4m ? ((s_mach4m->mmu.cr & SRMMU_CR_E) != 0) : ((s_mach->sysen & 0x80) != 0);
+        uint64_t resets = s_is_sun4m ? s_mach4m->resets : s_mach->resets;
         snprintf(text, sizeof(text), "PC %08X, PSR %08X, %s; %llu instructions, %llu resets",
-                 (unsigned)c->pc, (unsigned)sparc_get_psr(c), (s_mach->sysen & 0x80) ? "MMU on" : "boot state",
-                 (unsigned long long)c->insns, (unsigned long long)s_mach->resets);
+                 (unsigned)c->pc, (unsigned)sparc_get_psr(c), mmu_on ? "MMU on" : "boot state",
+                 (unsigned long long)c->insns, (unsigned long long)resets);
         emu_json_row(j, "CPU", text);
         uint32_t free_kb = s_sunos_free_kb, total_kb = s_sunos_total_kb;
         if (s_sunos_up && total_kb) {
@@ -1337,9 +1449,10 @@ static void status(emu_json_t *j, int section)
 
 static void console_info(char *buf, size_t len)
 {
-    snprintf(buf, len, "%s, %u MB, boot PROM %s, PC %08X", sun4c_model_info(settings.model)->name,
-             (unsigned)settings.ram_mb, s_prom_size ? (s_prom_known ? s_prom_known->version : "unknown") : "none",
-             s_running ? (unsigned)s_mach->cpu.pc : 0);
+    uint32_t pc = s_running ? (unsigned)(s_is_sun4m ? s_mach4m->cpu.pc : s_mach->cpu.pc) : 0;
+    snprintf(buf, len, "%s, %u MB, boot PROM %s, PC %08X", model_display_name(settings.model),
+             (unsigned)settings.ram_mb, s_prom_size ? (s_prom_known ? s_prom_known->version : (s_is_sun4m ? "2.25" : "unknown")) : "none",
+             pc);
 }
 
 static const emu_machine_t machine = {

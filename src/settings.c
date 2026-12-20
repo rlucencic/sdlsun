@@ -21,25 +21,34 @@ static const memory_t s_mem_ss1[] = {
     { 64, "64 MB" },
 };
 
+static const memory_t s_mem_ss20[] = {
+    { 32, "32 MB" },
+    { 64, "64 MB" },
+    { 128, "128 MB" },
+};
+
 const memory_t *settings_memories(int model, int *count)
 {
-    (void)model;
+    if (model == SUN_MODEL_SS20) {
+        *count = (int)(sizeof(s_mem_ss20) / sizeof(s_mem_ss20[0]));
+        return s_mem_ss20;
+    }
     *count = (int)(sizeof(s_mem_ss1) / sizeof(s_mem_ss1[0]));
     return s_mem_ss1;
 }
 
 void settings_defaults(int model)
 {
-    settings.model = (uint8_t)(model < SUN4C_MODELS ? model : SUN4C_SS1);
-    settings.ram_mb = 16;
-    settings.fb = SBUSFB_BWTWO;
+    settings.model = (uint8_t)(model < SUN_MODELS ? model : SUN4C_SS1);
+    settings.ram_mb = (settings.model == SUN_MODEL_SS20) ? 64 : 16;
+    settings.fb = (settings.model == SUN_MODEL_SS20) ? SBUSFB_CGTHREE : SBUSFB_BWTWO;
     settings.net = 1;
 }
 
 /* Settings that don't make a machine go back to its defaults */
 static void validate(void)
 {
-    if (settings.model >= SUN4C_MODELS) {
+    if (settings.model >= SUN_MODELS) {
         settings_defaults(SUN4C_SS1);
         return;
     }

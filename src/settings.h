@@ -3,9 +3,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "sun4c.h"
+
+/* Models in sdlsun: sun4c (SS1, SS2) plus desktop sun4m (SS20) */
+#define SUN_MODEL_SS20  SUN4C_MODELS
+#define SUN_MODELS      (SUN4C_MODELS + 1)
+
 /* The machine, kept in the settings file (section "sun") */
 typedef struct {
-    uint8_t model;          /* sun4c_model_t: the SPARCstation 1 */
+    uint8_t model;          /* SUN4C_SS1, SUN4C_SS2, or SUN_MODEL_SS20 */
     uint16_t ram_mb;        /* its memory */
     uint8_t fb;             /* sbusfb_type_t in SBus slot 3: none (a server, ttya), the bwtwo, the cgthree */
     uint8_t net;            /* the Ethernet: 0 nothing on its cable, 1 esp32emu's usernet (a NAT) */

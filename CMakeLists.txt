@@ -22,15 +22,18 @@ endif()
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../sdlemu" sdlemu)
 
 file(GLOB SUN4C_SOURCES CONFIGURE_DEPENDS "${ESP32SUN_DIR}/components/sun4c/*.c")
+file(GLOB SUN4M_SOURCES CONFIGURE_DEPENDS "${ESP32SUN_DIR}/components/sun4m/*.c")
 file(GLOB SPARC_SOURCES CONFIGURE_DEPENDS "${ESP32SUN_DIR}/components/sparc/*.c")
 add_executable(sdlsun
     src/main.c
     src/settings.c
     ${SUN4C_SOURCES}
+    ${SUN4M_SOURCES}
     ${SPARC_SOURCES})
 target_include_directories(sdlsun PRIVATE
     src
     "${ESP32SUN_DIR}/components/sun4c/include"
+    "${ESP32SUN_DIR}/components/sun4m/include"
     "${ESP32SUN_DIR}/components/sparc/include")
 # The serial chip, the terminal on ttya, the SCSI targets and the disks'
 # free space: esp32emu's,
