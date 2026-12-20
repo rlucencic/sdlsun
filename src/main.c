@@ -142,7 +142,8 @@ static char s_nvram_path[1024];
 
 static void nvram_load(void)
 {
-    snprintf(s_nvram_path, sizeof(s_nvram_path), "%s/sun/ss1-nvram.bin", emu_data_dir());
+    snprintf(s_nvram_path, sizeof(s_nvram_path), "%s/sun/%s-nvram.bin", emu_data_dir(),
+             settings.model == SUN4C_SS2 ? "ss2" : "ss1");
     FILE *f = fopen(s_nvram_path, "rb");
     if (f && fread(s_nvram, 1, sizeof(s_nvram), f) == sizeof(s_nvram)) {
         fclose(f);
@@ -1175,7 +1176,7 @@ static void fb_set(int i)
     }
 }
 
-static const char *const model_names[] = { "SPARCstation 1", "" };
+static const char *const model_names[] = { "SPARCstation 1", "SPARCstation 2", "" };
 static const char *const default_names[] = { "-", "" };
 
 static int model_get(void)
