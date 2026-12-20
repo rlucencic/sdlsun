@@ -29,5 +29,12 @@ Tab5 first), and sdlsun builds them. This list has the SDL side's own items.
 - Done 2026-12-20: the debugger hook (sdlemu's emudbg) for the SPARC (`sparc_dbg.c`: 32-bit
   addresses, PC/nPC/PSR/WIM/TBR/Y/g0-i7/clocks, disassembly, breakpoints, delay-slot-aware
   `next`/`out`, RAM peek/poke through the MMU; checked live against PROM 2.9 over TCP).
+- Done 2026-12-20: SPARCstation 2 (`SUN4C_SS2`, 256 KB `SS2-29.ROM`, `ss2-nvram.bin`, verified
+  with SunOS 4.1.4) and SPARCstation 20 (`sun4m`, 512 KB `SS20-225.ROM`, 32/64/128 MB, `cgthree`
+  default, `ss20-nvram.bin`, verified booting Solaris 2.6 5/98 Desktop SPARC CD-ROM to the
+  graphical OpenWindows installer).
+- Left for SPARCstation 20 in sdlsun:
+  - Wire `sparc_dbg` (`emudbg`) for `SUN_MODEL_SS20`.
+  - Install Solaris 2.6 onto a virtual SCSI disk and verify `boot disk` + `usernet` (`le0`).
 - Windows: built with Visual Studio's compiler (x64 and ARM64) and started without ROMs by
   sdlemu's build check since 2026-12-18; not yet run there by hand.
