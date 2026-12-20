@@ -1114,6 +1114,7 @@ static bool start(void)
         sun4m_config_t cfg = { .ram = s_ram, .ram_bytes = ram_bytes, .prom = s_prom, .nvram = s_nvram,
                                .time_now = host_time, .log = machine_log, .serial_tx = serial_tx,
                                .fb_type = settings.fb, .fb_ram = s_fb_ram,
+                               .audio_out = audio_out,
                                .net_send = (settings.net && s_net) ? net_send : NULL };
         for (int d = 0; d < 3; d++) {
             cfg.scsi[s_target_id[d]] = &s_scsi[d];
